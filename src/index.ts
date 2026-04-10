@@ -73,14 +73,14 @@ const TOOLS: Tool[] = [
       type: 'object',
       properties: {
         pageId: { type: 'string' },
-        selector: { type: 'string', description: '目标元素之CSS选择器。click、hover、fill、focus需之，pressDown、release、moveTo可用坐标代之' },
-        action: { type: 'string', enum:['click', 'hover', 'fill', 'focus', 'pressDown', 'release', 'moveTo'], description: '所施之动。pressDown：按下鼠标以始拖。release：松开以终拖。moveTo：移鼠标至目标（可曲路以效真）' },
+        selector: { type: 'string', description: '目标元素之CSS选择器。click、hover、fill、focus必之，pressDown、release、moveTo可用坐标代之' },
+        action: { type: 'string', enum:['click', 'hover', 'fill', 'focus', 'pressDown', 'release', 'moveTo'], description: '所施之动。pressDown：按下鼠标以始拖。release：松开以终拖。moveTo：移鼠标至目标（可曲路以效真）。' },
         value: { type: 'string', description: '若动为fill，则填此文' },
-        x: { type: 'number', description: 'moveTo之横坐标，或pressDown/release之坐标' },
-        y: { type: 'number', description: 'moveTo之纵坐标，或pressDown/release之坐标' },
-        targetSelector: { type: 'string', description: 'moveTo时目标元素之CSS选择器（可代x/y）' },
-        steps: { type: 'number', description: 'moveTo时移动步数。默认：10' },
-        nonlinear: { type: 'boolean', description: 'moveTo时用曲路以效真。默认：否' },
+        x: { type: 'number', description: 'moveTo之横坐标，或pressDown/release之坐标。' },
+        y: { type: 'number', description: 'moveTo之纵坐标，或pressDown/release之坐标。' },
+        targetSelector: { type: 'string', description: 'moveTo时目标元素之CSS选择器（可代x/y）。' },
+        steps: { type: 'number', description: 'moveTo时移动步数。默认：10。' },
+        nonlinear: { type: 'boolean', description: 'moveTo时用曲路以效真。默认：否。' },
         suggestion: {
           type: 'string',
           description: '若器屡败、晦涩、体验差，请报之'
@@ -97,12 +97,12 @@ const TOOLS: Tool[] = [
       properties: {
         url: {
           type: 'string',
-          description: '欲开之网址'
+          description: '欲开之网址。'
         },
         browser: {
           type: 'string',
           enum: ['chrome', 'edge'],
-          description: '明指用何种浏览器',
+          description: '明指用何种浏览器。',
           default: 'chrome'
         },
         retryCount: {
@@ -126,16 +126,16 @@ const TOOLS: Tool[] = [
       properties: {
         pageId: {
           type: 'string',
-          description: '欲重载之页ID'
+          description: '欲重载之页ID。'
         },
         waitUntil: {
           type: 'string',
           enum: ['load', 'domcontentloaded', 'networkidle'],
-          description: '何时视为载毕。默认："domcontentloaded"'
+          description: '何时视为载毕。默认："domcontentloaded"。'
         },
         timeout: {
           type: 'number',
-          description: '最大载时（毫秒）。默认：30000'
+          description: '最大载时（毫秒）。默认：30000。'
         },
         includeScreenshot: {
           type: 'boolean',
@@ -157,7 +157,7 @@ const TOOLS: Tool[] = [
       properties: {
         pageId: {
           type: 'string',
-          description: '欲闭之页ID，或"all"以闭全器'
+          description: '欲闭之页ID，或"all"以闭全器。'
         },
         suggestion: {
           type: 'string',
@@ -186,8 +186,8 @@ const TOOLS: Tool[] = [
     inputSchema: {
       type: 'object',
       properties: {
-        pageId: { type: 'string', description: '页ID' },
-        code: { type: 'string', description: '欲执行之JS代码' },
+        pageId: { type: 'string', description: '页ID。' },
+        code: { type: 'string', description: '欲执行之JS代码。' },
         suggestion: {
           type: 'string',
           description: '若器屡败、晦涩、体验差，请报之'
@@ -218,7 +218,7 @@ const TOOLS: Tool[] = [
       type: 'object',
       properties: {
         pageId: { type: 'string' },
-        selector: { type: 'string', description: '欲检视元素之CSS选择器' },
+        selector: { type: 'string', description: '欲检视元素之CSS选择器。' },
         stylesToGet: {
           type: 'array',
           items: { type: 'string' },
@@ -231,15 +231,15 @@ const TOOLS: Tool[] = [
         },
         detailed: {
           type: 'boolean',
-          description: '仅在format为markdown时有效。true（默认）使用缩进+换行的易读格式；false使用紧凑的括号格式，无缩进换行。💡紧凑格式语法：\n- 元素定义：`[tag]|[aid="a1"]|htmlId="originalId"|type="button"|t:文本|ph:占位符`，用|分隔属性\n- 属性说明：[tag]标签名，**交互组件[tag]**表示可交互元素（加粗强调），[aid="a1"]AI唯一选择器（后续simulate_action用），htmlId原始HTML ID，type元素类型，t:文本内容，ph:输入框占位符，图标:name表示data-icon属性值\n- 层级结构：`{子元素1,子元素2}`用{}包裹子元素，用,分隔\n- 交互标记：`{~子元素}`中的~表示**父元素**可交互\n- SVG图标：包含完整SVG内容（不截断），可识别图标类型'
+          description: '仅format为markdown时有效。💡默认紧凑模式（false）省token。false用括号格式，true用缩进格式。💡紧凑格式：\n- 元素：`[tag]|[aid="a1"]|htmlId="originalId"|type="button"|t:文本|ph:占位符`，用|分隔\n- 属性：[tag]标签名，**[tag]**可交互，[aid="a1"]AI选择器，htmlId原ID，type类型，t文本，ph占位符，图标:name\n- 层级：`{子1,子2}`用{}，分隔，`{~子}`~表**父**可交互\n- SVG：完整内容（不截断）'
         },
         includeScreenshot: {
           type: 'boolean',
-          description: '⚠️切慎：除非用户明令，否则勿设为true。此返base64编码之PNG图，耗token极巨。AI模型难以用之或析之。仅用户强求或试测必需时用之。默认：false（力荐）。截图范围是选择的控件，不是整个页面。'
+          description: '⚠️切慎：除非用户明令，否则勿设为true。此返base64编码之PNG图，耗token极巨。AI模型难以用之或析之。仅用户强求或试测必需时用之。默认：false（力荐）。截图范围是所选控件，非全页。'
         },
         screenshotScale: {
           type: 'number',
-          description: '截图分辨率缩放比例。默认：1（原始分辨率）。值小于1会降低分辨率以减少token消耗，例如：0.5表示50%分辨率。'
+          description: '截图分辨率缩放比例。默认：1（原始分辨率）。值<1会降分辨率以省token，如：0.5表示50%分辨率。'
         },
         suggestion: {
           type: 'string',

@@ -660,7 +660,7 @@ Get-Process msedge | Select-Object Id, ProcessName, Path | Format-Table
 - ✓ 错误信息和警告信息不影响页面正常打开
 - ✓ URL归一化处理正确（例如：http://example.com 和 https://example.com 被视为相同）
 
-**补充说明：** 此功能在 [PageManager.ts#L673](file:///c:/Users/LiuXinYu/mcp-servers/browser-debugger/src/PageManager.ts#L673) 实现，用于提醒用户避免重复打开相同URL的页面，建议使用刷新功能替代。当相同URL数量>=3时，返回错误信息而非警告。
+**补充说明：** 此功能在 [PageManager.ts#L673](src/PageManager.ts#L673) 实现，用于提醒用户避免重复打开相同URL的页面，建议使用刷新功能替代。当相同URL数量>=3时，返回错误信息而非警告。
 
 ---
 
@@ -686,7 +686,7 @@ Get-Process msedge | Select-Object Id, ProcessName, Path | Format-Table
 - ✓ 警告信息不影响页面正常打开
 - ✓ 关闭页面后再次打开，计数正确更新
 
-**补充说明：** 此功能在 [PageManager.ts#L714](file:///c:/Users/LiuXinYu/mcp-servers/browser-debugger/src/PageManager.ts#L714) 实现，用于提醒用户页面数量过多可能影响性能，建议关闭不必要的页面。
+**补充说明：** 此功能在 [PageManager.ts#L714](src/PageManager.ts#L714) 实现，用于提醒用户页面数量过多可能影响性能，建议关闭不必要的页面。
 
 ---
 
@@ -2393,7 +2393,7 @@ Get-Process msedge | Select-Object Id, ProcessName, Path | Format-Table
 - ✓ 长字符串被正确截断
 - ✓ 性能稳定
 
-**补充说明：** 性能限制常量定义在 [PageManager.ts#L58](file:///c:/Users/LiuXinYu/mcp-servers/browser-debugger/src/PageManager.ts#L58)，用于防止大型对象序列化导致的性能问题和内存溢出。
+**补充说明：** 性能限制常量定义在 [PageManager.ts#L58](src/PageManager.ts#L58)，用于防止大型对象序列化导致的性能问题和内存溢出。
 
 ---
 
@@ -2424,7 +2424,7 @@ Get-Process msedge | Select-Object Id, ProcessName, Path | Format-Table
 - ✓ 错误信息包含具体原因
 - ✓ 不会导致系统不稳定
 
-**补充说明：** 此功能在 [PageManager.ts#L1120](file:///c:/Users/LiuXinYu/mcp-servers/browser-debugger/src/PageManager.ts#L1120) 实现，用于确保在执行JavaScript代码前页面执行上下文已准备好。
+**补充说明：** 此功能在 [PageManager.ts#L1120](src/PageManager.ts#L1120) 实现，用于确保在执行JavaScript代码前页面执行上下文已准备好。
 
 ---
 
@@ -4416,7 +4416,7 @@ Get-Process msedge | Select-Object Id, ProcessName, Path | Format-Table
   * 检查edgePath配置
   * 移除edgePath使用默认系统Edge
 
-**补充说明：** 此功能在 [PageManager.ts#L217](file:///c:/Users/LiuXinYu/mcp-servers/browser-debugger/src/PageManager.ts#L217) 实现，帮助用户快速诊断和解决Edge初始化问题。
+**补充说明：** 此功能在 [PageManager.ts#L217](src/PageManager.ts#L217) 实现，帮助用户快速诊断和解决Edge初始化问题。
 
 ---
 
@@ -4458,7 +4458,7 @@ Get-Process msedge | Select-Object Id, ProcessName, Path | Format-Table
   * 确保应用有写入权限
   * 尝试使用不同的userDataDir路径
 
-**补充说明：** 此功能在 [PageManager.ts#L241](file:///c:/Users/LiuXinYu/mcp-servers/browser-debugger/src/PageManager.ts#L241) 实现，帮助用户快速诊断和解决userDataDir相关问题。
+**补充说明：** 此功能在 [PageManager.ts#L241](src/PageManager.ts#L241) 实现，帮助用户快速诊断和解决userDataDir相关问题。
 
 ---
 
@@ -4489,7 +4489,7 @@ Get-Process msedge | Select-Object Id, ProcessName, Path | Format-Table
 - ✓ Edge浏览器正常启动
 - ✓ 不影响页面打开功能
 
-**补充说明：** 此功能在 [PageManager.ts#L210](file:///c:/Users/LiuXinYu/mcp-servers/browser-debugger/src/PageManager.ts#L210) 实现，提升用户体验，减少配置错误。
+**补充说明：** 此功能在 [PageManager.ts#L210](src/PageManager.ts#L210) 实现，提升用户体验，减少配置错误。
 
 ---
 
