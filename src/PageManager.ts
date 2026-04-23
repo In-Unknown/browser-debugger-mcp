@@ -1273,7 +1273,7 @@ export class PageManager {
     return { success: true, history: consoleEnv.history };
   }
 
-  async inspectElement(pageId: string, selector: string, stylesToGet?: string[], format: 'json' | 'markdown' = 'json', detailed: boolean = true, options: { includeScreenshot?: boolean; screenshotScale?: number } = {}): Promise<any> {
+  async inspectElement(pageId: string, selector: string, stylesToGet?: string[], format: 'json' | 'markdown' = 'json', detailed: boolean = false, options: { includeScreenshot?: boolean; screenshotScale?: number } = {}): Promise<any> {
     const pageInfo = this.pages.get(pageId);
     if (!pageInfo) return { success: false, error: `Page with id ${pageId} not found` };
 
