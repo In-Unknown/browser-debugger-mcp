@@ -18,20 +18,27 @@
   - [2.3 关闭页面测试](#23-关闭页面测试)
   - [2.4 列出页面测试](#24-列出页面测试)
 - [三、JavaScript执行测试](#三javascript执行测试)
-  - [3.1 execute_js 测试](#31-execute_js-测试)
-    - [测试用例 3.1.1: 基础脚本执行](#测试用例-311-基础脚本执行表达式函数变量)
-    - [测试用例 3.1.2: DOM访问与复杂类型](#测试用例-312-dom访问与复杂类型对象数组)
-    - [测试用例 3.1.3: 错误处理与参数测试](#测试用例-313-错误处理与参数测试)
-  - [3.2 console_execute 测试](#32-console_execute-测试)
-  - [3.3 get_console_history 测试](#33-get_console_history-测试)
-  - [3.4 预览生成测试](#34-预览生成测试)
-    - [测试用例 3.5.1: 综合预览测试](#测试用例-351-综合预览测试基本类型数组对象函数字符串dom嵌套特殊类型循环引用)
+  - [3.1 console_execute 测试](#31-console_execute-测试)
+  - [3.2 get_console_history 测试](#32-get_console_history-测试)
+  - [3.3 预览生成测试](#33-预览生成测试)
+    - [测试用例 3.3.1: 综合预览测试](#测试用例-331-综合预览测试基本类型数组对象函数字符串dom嵌套特殊类型循环引用)
 - [四、页面检查与操作测试](#四页面检查与操作测试)
   - [4.1 inspect_element 测试](#41-inspect_element-测试)
   - [4.2 simulate_action 测试](#42-simulate_action-测试)
 - [五、双引擎模式测试](#五双引擎模式测试)
 - [六、高级功能测试](#六高级功能测试)
 - [七、生命周期和统计测试](#七生命周期和统计测试)
+- [八、综合功能测试](#八综合功能测试)
+  - [8.1 完整网页交互流程测试](#81-完整网页交互流程测试)
+    - [测试用例 8.1.1: 必应搜索飞书官网并导航到飞书](#测试用例-811-必应搜索飞书官网并导航到飞书edge持久化模式)
+- [九、极端场景测试](#九极端场景测试)
+  - [9.1 性能极限测试](#91-性能极限测试)
+  - [9.2 网络异常场景测试](#92-网络异常场景测试)
+  - [9.3 异常输入测试](#93-异常输入测试)
+  - [9.4 离奇网站测试](#94-离奇网站测试)
+  - [9.5 异常操作序列测试](#95-异常操作序列测试)
+  - [9.6 压力测试](#96-压力测试)
+  - [9.7 边界条件测试](#97-边界条件测试)
 
 ---
 
@@ -126,18 +133,17 @@
 
 #### 1.2 验证工具列表
 **通过MCP客户端检查：**
-- 以下9个工具都在工具列表中：
+- 以下8个工具都在工具列表中：
   1. `mcp_browser-debugger_open_page`
   2. `mcp_browser-debugger_refresh_page`
-  3. `mcp_browser-debugger_execute_js`
-  4. `mcp_browser-debugger_close_page`
-  5. `mcp_browser-debugger_list_pages`
-  6. `mcp_browser-debugger_console_execute`
-  7. `mcp_browser-debugger_get_console_history`
-  8. `mcp_browser-debugger_inspect_element`
-  9. `mcp_browser-debugger_simulate_action`
+  3. `mcp_browser-debugger_close_page`
+  4. `mcp_browser-debugger_list_pages`
+  5. `mcp_browser-debugger_console_execute`
+  6. `mcp_browser-debugger_get_console_history`
+  7. `mcp_browser-debugger_inspect_element`
+  8. `mcp_browser-debugger_simulate_action`
 
-**通过标准：** 所有9个工具都能被正确调用
+**通过标准：** 所有8个工具都能被正确调用
 
 ---
 
@@ -154,7 +160,6 @@
 ```json
 {
   "url": "https://example.com",
-  "includeScreenshot": false,
   "retryCount": 0
 }
 ```
@@ -225,33 +230,7 @@ Get-Process msedge | Select-Object Id, ProcessName, Path | Format-Table
 
 ---
 
-**步骤4：includeScreenshot参数测试**
-```json
-{
-  "url": "https://example.com",
-  "includeScreenshot": false
-}
-```
-
-```json
-{
-  "url": "https://example.com",
-  "includeScreenshot": true
-}
-```
-
-**预期结果：**
-- 第一次调用：不包含 `screenshot` 字段或值为空
-- 第二次调用：包含 `screenshot` 字段（Base64编码的PNG图片）
-
-**验证点：**
-- ✓ includeScreenshot: false 不返回截图
-- ✓ includeScreenshot: true 返回有效的Base64截图
-- ✓ 截图内容正确显示初始页面状态
-
----
-
-**步骤5：Edge持久化模式测试（仅Edge）**
+**步骤4：Edge持久化模式测试（仅Edge）**
 ```json
 {
   "url": "https://example.com",
@@ -357,8 +336,7 @@ Get-Process msedge | Select-Object Id, ProcessName, Path | Format-Table
 **1.1 localhost 检测测试**
 ```json
 {
-  "url": "http://localhost:3000",
-  "includeScreenshot": false
+  "url": "http://localhost:3000"
 }
 ```
 
@@ -377,8 +355,7 @@ Get-Process msedge | Select-Object Id, ProcessName, Path | Format-Table
 **1.2 127.0.0.1 检测测试**
 ```json
 {
-  "url": "http://127.0.0.1:8080",
-  "includeScreenshot": false
+  "url": "http://127.0.0.1:8080"
 }
 ```
 
@@ -397,8 +374,7 @@ Get-Process msedge | Select-Object Id, ProcessName, Path | Format-Table
 **1.3 非本地服务器检测测试**
 ```json
 {
-  "url": "https://example.com",
-  "includeScreenshot": false
+  "url": "https://example.com"
 }
 ```
 
@@ -416,8 +392,7 @@ Get-Process msedge | Select-Object Id, ProcessName, Path | Format-Table
 **1.4 开发端口检测测试**
 ```json
 {
-  "url": "http://localhost:3000",
-  "includeScreenshot": false
+  "url": "http://localhost:3000"
 }
 ```
 
@@ -433,8 +408,7 @@ Get-Process msedge | Select-Object Id, ProcessName, Path | Format-Table
 **1.5 非开发服务器不记录端口测试**
 ```json
 {
-  "url": "https://example.com:443",
-  "includeScreenshot": false
+  "url": "https://example.com:443"
 }
 ```
 
@@ -1895,151 +1869,9 @@ Get-Process msedge | Select-Object Id, ProcessName, Path | Format-Table
 
 ## 三、JavaScript执行测试
 
-### 3.1 execute_js 测试
+### 3.1 console_execute 测试
 
-#### 测试用例 3.1.1: 基础脚本执行（表达式·函数·变量）
-**前置步骤：** 打开一个页面
-
-**测试简单表达式：**
-```json
-{
-  "pageId": "<pageId>",
-  "script": "1 + 1",
-  "includeScreenshot": false
-}
-```
-
-**预期结果：**
-- `success: true`
-- `result: 2`
-- `executionTime` 大于 0
-- `context.scriptType: "expression"`
-
-**测试函数定义：**
-```json
-{
-  "pageId": "<pageId>",
-  "script": "() => { return 'hello world'; }"
-}
-```
-
-**预期结果：**
-- `success: true`
-- `result` 为函数定义
-- `context.scriptType: "function"`
-
-**测试变量声明：**
-```json
-{
-  "pageId": "<pageId>",
-  "script": "const test = 42; test"
-}
-```
-
-**预期结果：**
-- `success: true`
-- `result: 42`
-- `context.scriptType: "statement"`
-
-**验证点：**
-- ✓ 简单表达式正确执行
-- ✓ 返回值正确
-- ✓ 脚本类型识别正确
-- ✓ 函数定义正确执行
-- ✓ 语句执行正确
-- ✓ 变量可以访问
-
----
-
-#### 测试用例 3.1.2: DOM访问与复杂类型（对象·数组）
-**访问页面元素：**
-```json
-{
-  "pageId": "<pageId>",
-  "script": "document.title"
-}
-```
-
-**预期结果：**
-- `success: true`
-- `result` 为当前页面标题
-- `context.pageTitle` 与 `result` 一致
-
-**执行复杂对象返回：**
-```json
-{
-  "pageId": "<pageId>",
-  "script": "({ name: 'test', value: 123, nested: { key: 'value' } })"
-}
-```
-
-**预期结果：**
-- `success: true`
-- `result` 为完整对象结构
-- 嵌套对象正确返回
-
-**执行数组操作：**
-```json
-{
-  "pageId": "<pageId>",
-  "script": "[1, 2, 3].map(x => x * 2)"
-}
-```
-
-**预期结果：**
-- `success: true`
-- `result: [2, 4, 6]`
-
-**验证点：**
-- ✓ 可以访问DOM
-- ✓ 上下文信息正确
-- ✓ 复杂对象正确序列化
-- ✓ 嵌套结构完整
-- ✓ 数组操作正确
-- ✓ 数组方法可用
-
----
-
-#### 测试用例 3.1.3: 错误处理与参数测试
-**执行出错代码：**
-```json
-{
-  "pageId": "<pageId>",
-  "script": "throw new Error('test error')"
-}
-```
-
-**预期结果：**
-- `success: false`
-- 包含 `error` 字段
-- 错误信息包含 "test error"
-- `executionTime` 仍然被记录
-
-**测试includeScreenshot参数：**
-```json
-{
-  "pageId": "<pageId>",
-  "script": "document.body.style.backgroundColor = 'red'",
-  "includeScreenshot": true
-}
-```
-
-**预期结果：**
-- 包含 `screenshot` 字段（Base64编码的PNG图片）
-- 截图反映脚本执行后的页面状态
-
-**验证点：**
-- ✓ 错误被正确捕获
-- ✓ 错误信息准确
-- ✓ 不影响其他功能
-- ✓ includeScreenshot: true 返回有效的Base64截图
-- ✓ 截图反映脚本执行后的页面状态
-
----
-
-### 3.2 console_execute 测试
-
-#### 测试用例 3.2.1: 创建控制台环境并执行代码
+#### 测试用例 3.1.1: 创建控制台环境并执行代码
 **前置步骤：** 打开一个页面
 
 **调用：**
@@ -2064,7 +1896,7 @@ Get-Process msedge | Select-Object Id, ProcessName, Path | Format-Table
 
 ---
 
-#### 测试用例 3.2.2: 变量持久化测试
+#### 测试用例 3.1.2: 变量持久化测试
 **顺序调用：**
 1. `console_execute` → `"let counter = 0;"`
 2. `console_execute` → `"counter += 1; counter"`
@@ -2081,7 +1913,7 @@ Get-Process msedge | Select-Object Id, ProcessName, Path | Format-Table
 
 ---
 
-#### 测试用例 3.2.3: 使用top-level await
+#### 测试用例 3.1.3: 使用top-level await
 **调用：**
 ```json
 {
@@ -2101,7 +1933,7 @@ Get-Process msedge | Select-Object Id, ProcessName, Path | Format-Table
 
 ---
 
-#### 测试用例 3.2.4: 重置控制台环境
+#### 测试用例 3.1.4: 重置控制台环境
 **顺序调用：**
 1. `console_execute` → `"let temp = 'test';"`
 2. `console_execute` → `"temp"` （应返回 "test"）
@@ -2119,7 +1951,7 @@ Get-Process msedge | Select-Object Id, ProcessName, Path | Format-Table
 
 ---
 
-#### 测试用例 3.2.5: 错误代码执行
+#### 测试用例 3.1.5: 错误代码执行
 **调用：**
 ```json
 {
@@ -2139,7 +1971,7 @@ Get-Process msedge | Select-Object Id, ProcessName, Path | Format-Table
 
 ---
 
-#### 测试用例 3.2.6: 重复resetContext测试
+#### 测试用例 3.1.6: 重复resetContext测试
 **顺序调用：**
 1. `console_execute` → `"let x = 1;"`
 2. `console_execute` → `"x"` with `resetContext: true`
@@ -2156,7 +1988,7 @@ Get-Process msedge | Select-Object Id, ProcessName, Path | Format-Table
 
 ---
 
-#### 测试用例 3.2.8: CDP会话创建失败处理
+#### 测试用例 3.1.7: CDP会话创建失败处理
 **步骤：**
 1. 创建一个页面
 2. 手动关闭页面（通过浏览器或close_page）
@@ -2180,7 +2012,7 @@ Get-Process msedge | Select-Object Id, ProcessName, Path | Format-Table
 
 ---
 
-#### 测试用例 3.2.9: 特殊对象类型处理 - Map（新增）
+#### 测试用例 3.1.8: 特殊对象类型处理 - Map
 **测试目标：** 验证console_execute能正确处理Map对象，返回结构化数据。
 
 **调用：**
@@ -2215,7 +2047,7 @@ Get-Process msedge | Select-Object Id, ProcessName, Path | Format-Table
 
 ---
 
-#### 测试用例 3.2.10: 特殊对象类型处理 - Set（新增）
+#### 测试用例 3.1.9: 特殊对象类型处理 - Set
 **测试目标：** 验证console_execute能正确处理Set对象，返回结构化数据。
 
 **调用：**
@@ -2246,7 +2078,7 @@ Get-Process msedge | Select-Object Id, ProcessName, Path | Format-Table
 
 ---
 
-#### 测试用例 3.2.11: 特殊对象类型处理 - Date（新增）
+#### 测试用例 3.1.10: 特殊对象类型处理 - Date
 **测试目标：** 验证console_execute能正确处理Date对象，返回结构化数据。
 
 **调用：**
@@ -2276,7 +2108,7 @@ Get-Process msedge | Select-Object Id, ProcessName, Path | Format-Table
 
 ---
 
-#### 测试用例 3.2.12: 特殊对象类型处理 - RegExp（新增）
+#### 测试用例 3.1.11: 特殊对象类型处理 - RegExp
 **测试目标：** 验证console_execute能正确处理RegExp对象，返回结构化数据。
 
 **调用：**
@@ -2306,7 +2138,7 @@ Get-Process msedge | Select-Object Id, ProcessName, Path | Format-Table
 
 ---
 
-#### 测试用例 3.2.13: 特殊对象类型处理 - Error（新增）
+#### 测试用例 3.1.12: 特殊对象类型处理 - Error
 **测试目标：** 验证console_execute能正确处理Error对象，返回结构化数据。
 
 **调用：**
@@ -2336,7 +2168,7 @@ Get-Process msedge | Select-Object Id, ProcessName, Path | Format-Table
 
 ---
 
-#### 测试用例 3.2.14: 大型对象性能限制测试（新增）
+#### 测试用例 3.1.13: 大型对象性能限制测试
 **测试目标：** 验证console_execute正确应用性能限制常量（MAX_OBJECT_PROPERTIES、MAX_ARRAY_LENGTH、MAX_STRING_LENGTH）。
 
 **步骤1：大型对象属性限制测试**
@@ -2397,7 +2229,7 @@ Get-Process msedge | Select-Object Id, ProcessName, Path | Format-Table
 
 ---
 
-#### 测试用例 3.2.15: ensureExecutionContextReady集成测试（新增）
+#### 测试用例 3.1.14: ensureExecutionContextReady集成测试
 **测试目标：** 验证console_execute在执行前正确调用ensureExecutionContextReady确保执行上下文已就绪。
 
 **步骤：**
@@ -2428,9 +2260,9 @@ Get-Process msedge | Select-Object Id, ProcessName, Path | Format-Table
 
 ---
 
-### 3.3 get_console_history 测试
+### 3.2 get_console_history 测试
 
-#### 测试用例 3.3.1: 获取完整历史
+#### 测试用例 3.2.1: 获取完整历史
 **前置步骤：** 执行多个 `console_execute` 调用
 
 **调用：**
@@ -2451,7 +2283,7 @@ Get-Process msedge | Select-Object Id, ProcessName, Path | Format-Table
 
 ---
 
-#### 测试用例 3.3.2: 历史记录顺序
+#### 测试用例 3.2.2: 历史记录顺序
 **前置步骤：** 按顺序执行多次代码
 
 **调用：** `get_console_history`
@@ -2465,7 +2297,7 @@ Get-Process msedge | Select-Object Id, ProcessName, Path | Format-Table
 
 ---
 
-#### 测试用例 3.3.3: 获取不存在页面的历史（错误处理）
+#### 测试用例 3.2.3: 获取不存在页面的历史（错误处理）
 **调用：**
 ```json
 {
@@ -2482,9 +2314,9 @@ Get-Process msedge | Select-Object Id, ProcessName, Path | Format-Table
 
 ---
 
-### 3.4 预览生成测试
+### 3.3 预览生成测试
 
-#### 测试用例 3.4.1: 综合预览测试（基本类型·数组·对象·函数·字符串·DOM·嵌套·特殊类型·循环引用）
+#### 测试用例 3.3.1: 综合预览测试（基本类型·数组·对象·函数·字符串·DOM·嵌套·特殊类型·循环引用）
 **前置步骤：** 打开页面
 
 **步骤1：基本类型预览**
@@ -2632,7 +2464,7 @@ Get-Process msedge | Select-Object Id, ProcessName, Path | Format-Table
 
 ---
 
-#### 测试用例 3.5.11: 大型数组预览
+#### 测试用例 3.3.2: 大型数组预览
 **调用：**
 ```json
 {
@@ -2652,7 +2484,7 @@ Get-Process msedge | Select-Object Id, ProcessName, Path | Format-Table
 
 ---
 
-#### 测试用例 3.5.12: Map和Set预览
+#### 测试用例 3.3.3: Map和Set预览
 **调用：**
 ```json
 {
@@ -2672,7 +2504,7 @@ Get-Process msedge | Select-Object Id, ProcessName, Path | Format-Table
 
 ---
 
-#### 测试用例 3.5.13: Date和RegExp预览
+#### 测试用例 3.3.4: Date和RegExp预览
 **调用：**
 ```json
 {
@@ -5394,11 +5226,188 @@ Get-Process msedge | Select-Object Id, ProcessName, Path | Format-Table
 
 ---
 
-## 八、极端场景测试（强制执行）
+## 八、综合功能测试（强制执行）
 
-### 8.1 性能极限测试
+### 8.1 完整网页交互流程测试
 
-#### 测试用例 8.1.1: 大量页面同时打开测试
+#### 测试用例 8.1.1: 必应搜索飞书官网并导航到飞书（Edge持久化模式）
+**测试目标：** 模拟完整的网页交互流程，从搜索到导航再到登录后的操作，综合测试所有工具的协同工作能力，这是一个复杂任务，随时记得把遇到的情况记录下来，中间操作可能不一定完全是死的次数，你可能需要多次滚动、翻找页面，调用inspect_element才能完成操作，遇到的所有情况和调用的入参出参都要完整记录下来，这个测试非常重要。
+
+**前置条件：** 
+- 使用Edge持久化模式浏览器
+- 用户已在飞书官网登录过（cookies已保存）
+
+**测试步骤：**
+
+**步骤1：打开必应搜索页面**
+```json
+{
+  "url": "https://www.bing.com",
+  "browser": "edge"
+}
+```
+
+**预期结果：**
+- 必应页面成功打开
+- 返回页面ID和页面信息
+
+**步骤2：检查必应页面结构**
+```json
+{
+  "pageId": "<必应页面ID>",
+  "selector": "body",
+  "format": "markdown"
+}
+```
+
+**预期结果：**
+- 返回页面的完整元素结构
+- 包含搜索框等关键元素的信息
+
+**步骤3：点击必应搜索框并聚焦**
+```json
+{
+  "pageId": "<必应页面ID>",
+  "action": "click",
+  "selector": "[aid='搜索框的aid']"
+}
+```
+
+**预期结果：**
+- 搜索框被点击并获得焦点
+- 页面状态更新
+
+**步骤4：使用控制台输入搜索词**
+```json
+{
+  "pageId": "<必应页面ID>",
+  "code": "const searchBox = document.querySelector('[aid='搜索框的aid']'); if (searchBox) { searchBox.value = '飞书官网'; searchBox.dispatchEvent(new Event('input', { bubbles: true })); } '搜索已输入'"
+}
+```
+
+**预期结果：**
+- 搜索框中显示"飞书官网"
+- 触发搜索建议
+
+**步骤5：点击搜索按钮**
+```json
+{
+  "pageId": "<必应页面ID>",
+  "action": "click",
+  "selector": "[aid='搜索按钮的aid']"
+}
+```
+
+**预期结果：**
+- 搜索请求被发送
+- 页面跳转到搜索结果页
+
+**步骤6：检查搜索结果页**
+```json
+{
+  "pageId": "<必应页面ID>",
+  "selector": "body",
+  "format": "markdown"
+}
+```
+
+**预期结果：**
+- 显示搜索结果列表
+- 包含飞书相关的结果
+
+**步骤7：滚动页面寻找飞书官网链接**
+```json
+{
+  "pageId": "<必应页面ID>",
+  "action": "moveTo",
+  "x": 500,
+  "y": 800,
+  "steps": 5,
+  "nonlinear": true
+}
+```
+
+**预期结果：**
+- 页面滚动到指定位置
+- 显示更多搜索结果
+
+**步骤8：检查滚动后的页面内容**
+```json
+{
+  "pageId": "<必应页面ID>",
+  "selector": "body",
+  "format": "markdown"
+}
+```
+
+**预期结果：**
+- 显示新的页面内容
+- 可能包含飞书官网链接
+
+**步骤9：点击飞书官网链接**
+```json
+{
+  "pageId": "<必应页面ID>",
+  "action": "click",
+  "selector": "[aid='飞书官网链接的aid']"
+}
+```
+
+**预期结果：**
+- 页面跳转到飞书官网
+- 页面ID保持不变或更新
+
+**步骤10：验证飞书官网登录状态**
+```json
+{
+  "pageId": "<页面ID>",
+  "selector": "body",
+  "format": "markdown"
+}
+```
+
+**预期结果：**
+- 飞书官网成功加载
+- 显示已登录状态（如用户头像、登录按钮变化等）
+
+**步骤11：检查飞书官网的登录状态**
+```json
+{
+  "pageId": "<页面ID>",
+  "code": "document.cookie.includes('session') || document.querySelector('[data-testid*=\"user\"]') !== null"
+}
+```
+
+**预期结果：**
+- 返回true表示已登录
+- 页面显示登录后的用户界面
+
+**验证点：**
+- ✓ 所有工具协同工作正常
+- ✓ 页面跳转和状态管理正确
+- ✓ 搜索功能完整可用
+- ✓ 滚动操作模拟真实用户行为
+- ✓ 登录状态在持久化模式下保持
+- ✓ 鼠标移动和点击操作准确
+- ✓ 控制台代码执行正确修改页面
+- ✓ inspect_element能正确识别关键元素
+- ✓ 整个流程中没有页面崩溃或超时
+- ✓ 用户交互体验接近真实浏览器操作
+
+**注意事项：**
+- 此测试用例需要根据实际页面结构调整选择器
+- 如果搜索结果中没有直接找到飞书官网，可能需要多次滚动和检查
+- 使用Edge持久化模式确保登录状态保持
+- 如果测试失败，需要根据具体错误信息调整测试步骤
+- 此测试用例验证了所有主要工具的综合使用能力
+
+---
+
+## 九、极端场景测试（强制执行）
+
+### 9.1 性能极限测试
+
+#### 测试用例 9.1.1: 大量页面同时打开测试
 **步骤：**
 1. 连续打开50个页面：
 ```json
@@ -5427,7 +5436,7 @@ Get-Process msedge | Select-Object Id, ProcessName, Path | Format-Table
 
 ---
 
-#### 测试用例 8.1.2: 极端JavaScript执行测试
+#### 测试用例 9.1.2: 极端JavaScript执行测试
 **步骤：**
 1. 执行复杂JavaScript代码：
 ```json
@@ -5460,7 +5469,7 @@ Get-Process msedge | Select-Object Id, ProcessName, Path | Format-Table
 
 ---
 
-#### 测试用例 8.1.3: 快速连续操作测试
+#### 测试用例 9.1.3: 快速连续操作测试
 **步骤：**
 1. 快速连续执行100次 `execute_js` 调用
 2. 快速连续执行50次 `simulate_action` 调用
@@ -5479,9 +5488,9 @@ Get-Process msedge | Select-Object Id, ProcessName, Path | Format-Table
 
 ---
 
-### 8.2 网络异常场景测试
+### 9.2 网络异常场景测试
 
-#### 测试用例 8.2.1: 网络延迟测试
+#### 测试用例 9.2.1: 网络延迟测试
 **步骤：**
 1. 打开一个响应较慢的网站
 2. 使用网络限速工具模拟延迟
@@ -5499,7 +5508,7 @@ Get-Process msedge | Select-Object Id, ProcessName, Path | Format-Table
 
 ---
 
-#### 测试用例 8.2.2: 网络中断测试
+#### 测试用例 9.2.2: 网络中断测试
 **步骤：**
 1. 打开一个页面
 2. 在加载过程中断开网络
@@ -5517,7 +5526,7 @@ Get-Process msedge | Select-Object Id, ProcessName, Path | Format-Table
 
 ---
 
-#### 测试用例 8.2.3: 无效URL测试
+#### 测试用例 9.2.3: 无效URL测试
 **步骤：**
 1. 尝试打开各种无效URL：
 ```json
@@ -5554,7 +5563,7 @@ Get-Process msedge | Select-Object Id, ProcessName, Path | Format-Table
 
 ---
 
-#### 测试用例 8.2.4: URL状态码提取
+#### 测试用例 9.2.4: URL状态码提取
 **测试目标：** 验证系统能从URL中提取状态码（如 `/status/404`）。
 
 **步骤：**
@@ -5571,7 +5580,7 @@ Get-Process msedge | Select-Object Id, ProcessName, Path | Format-Table
 
 ---
 
-#### 测试用例 8.2.5: ERR_HTTP_RESPONSE_CODE_FAILURE 处理
+#### 测试用例 9.2.5: ERR_HTTP_RESPONSE_CODE_FAILURE 处理
 **测试目标：** 验证系统正确处理 ERR_HTTP_RESPONSE_CODE_FAILURE 错误。
 
 **步骤：**
@@ -5588,7 +5597,7 @@ Get-Process msedge | Select-Object Id, ProcessName, Path | Format-Table
 
 ---
 
-#### 测试用例 8.2.6: 超时后页面加载成功处理
+#### 测试用例 9.2.6: 超时后页面加载成功处理
 **测试目标：** 验证当页面超时但实际加载成功时，系统正确识别。
 
 **步骤：**
@@ -5605,7 +5614,7 @@ Get-Process msedge | Select-Object Id, ProcessName, Path | Format-Table
 
 ---
 
-#### 测试用例 8.2.7: 超时且页面未加载处理
+#### 测试用例 9.2.7: 超时且页面未加载处理
 **测试目标：** 验证当页面超时且未加载时的处理。
 
 **步骤：**
@@ -5622,9 +5631,9 @@ Get-Process msedge | Select-Object Id, ProcessName, Path | Format-Table
 
 ---
 
-### 8.3 异常输入测试
+### 9.3 异常输入测试
 
-#### 测试用例 8.3.1: 极长输入测试
+#### 测试用例 9.3.1: 极长输入测试
 **步骤：**
 1. 在输入框中输入极长文本（10000+字符）：
 ```json
@@ -5656,7 +5665,7 @@ Get-Process msedge | Select-Object Id, ProcessName, Path | Format-Table
 
 ---
 
-#### 测试用例 8.3.2: 特殊字符输入测试
+#### 测试用例 9.3.2: 特殊字符输入测试
 **步骤：**
 1. 输入各种特殊字符：
 ```json
@@ -5690,7 +5699,7 @@ Get-Process msedge | Select-Object Id, ProcessName, Path | Format-Table
 
 ---
 
-#### 测试用例 8.3.3: 无效选择器测试
+#### 测试用例 9.3.3: 无效选择器测试
 **步骤：**
 1. 使用各种无效选择器：
 ```json
@@ -5729,9 +5738,9 @@ Get-Process msedge | Select-Object Id, ProcessName, Path | Format-Table
 
 ---
 
-### 8.4 离奇网站测试
+### 9.4 离奇网站测试
 
-#### 测试用例 8.4.1: 极简网站测试
+#### 测试用例 9.4.1: 极简网站测试
 **步骤：**
 1. 打开极简网站：
 ```json
@@ -5755,7 +5764,7 @@ Get-Process msedge | Select-Object Id, ProcessName, Path | Format-Table
 
 ---
 
-#### 测试用例 8.4.2: 复杂SPA网站测试
+#### 测试用例 9.4.2: 复杂SPA网站测试
 **步骤：**
 1. 打开复杂SPA网站（如Gmail、Facebook）：
 ```json
@@ -5783,7 +5792,7 @@ Get-Process msedge | Select-Object Id, ProcessName, Path | Format-Table
 
 ---
 
-#### 测试用例 8.4.3: 重JavaScript网站测试
+#### 测试用例 9.4.3: 重JavaScript网站测试
 **步骤：**
 1. 打开重JavaScript网站（如3D渲染、数据可视化）：
 ```json
@@ -5809,7 +5818,7 @@ Get-Process msedge | Select-Object Id, ProcessName, Path | Format-Table
 
 ---
 
-#### 测试用例 8.4.4: 动画密集网站测试
+#### 测试用例 9.4.4: 动画密集网站测试
 **步骤：**
 1. 打开动画密集网站：
 ```json
@@ -5835,7 +5844,7 @@ Get-Process msedge | Select-Object Id, ProcessName, Path | Format-Table
 
 ---
 
-#### 测试用例 8.4.5: WebGL/Canvas网站测试
+#### 测试用例 9.4.5: WebGL/Canvas网站测试
 **步骤：**
 1. 打开WebGL/Canvas网站：
 ```json
@@ -5860,9 +5869,9 @@ Get-Process msedge | Select-Object Id, ProcessName, Path | Format-Table
 
 ---
 
-### 8.5 异常操作序列测试
+### 9.5 异常操作序列测试
 
-#### 测试用例 8.5.1: 页面不存在操作测试
+#### 测试用例 9.5.1: 页面不存在操作测试
 **步骤：**
 1. 对不存在的页面执行操作：
 ```json
@@ -5886,7 +5895,7 @@ Get-Process msedge | Select-Object Id, ProcessName, Path | Format-Table
 
 ---
 
-#### 测试用例 8.5.2: 重复关闭页面测试
+#### 测试用例 9.5.2: 重复关闭页面测试
 **步骤：**
 1. 打开一个页面
 2. 关闭该页面
@@ -5904,7 +5913,7 @@ Get-Process msedge | Select-Object Id, ProcessName, Path | Format-Table
 
 ---
 
-#### 测试用例 8.5.3: 跨引擎操作测试
+#### 测试用例 9.5.3: 跨引擎操作测试
 **步骤：**
 1. 用Chrome打开页面A
 2. 用Edge打开页面B
@@ -5923,9 +5932,9 @@ Get-Process msedge | Select-Object Id, ProcessName, Path | Format-Table
 
 ---
 
-### 8.6 压力测试
+### 9.6 压力测试
 
-#### 测试用例 8.6.1: 持续运行测试
+#### 测试用例 9.6.1: 持续运行测试
 **步骤：**
 1. 连续运行测试8小时
 2. 定期执行各种操作
@@ -5943,7 +5952,7 @@ Get-Process msedge | Select-Object Id, ProcessName, Path | Format-Table
 
 ---
 
-#### 测试用例 8.6.2: 内存压力测试
+#### 测试用例 9.6.2: 内存压力测试
 **步骤：**
 1. 执行大量内存操作：
 ```json
@@ -5968,7 +5977,7 @@ Get-Process msedge | Select-Object Id, ProcessName, Path | Format-Table
 
 ---
 
-#### 测试用例 8.6.3: 并发操作测试
+#### 测试用例 9.6.3: 并发操作测试
 **步骤：**
 1. 同时在多个页面执行操作
 2. 同时打开多个页面
@@ -5986,9 +5995,9 @@ Get-Process msedge | Select-Object Id, ProcessName, Path | Format-Table
 
 ---
 
-### 8.7 边界条件测试
+### 9.7 边界条件测试
 
-#### 测试用例 8.7.1: 空值处理测试
+#### 测试用例 9.7.1: 空值处理测试
 **步骤：**
 1. 传递空参数：
 ```json
@@ -6018,7 +6027,7 @@ Get-Process msedge | Select-Object Id, ProcessName, Path | Format-Table
 
 ---
 
-#### 测试用例 8.7.2: 最大长度测试
+#### 测试用例 9.7.2: 最大长度测试
 **步骤：**
 1. 测试各种参数的最大长度限制
 2. 测试URL的最大长度
@@ -6036,7 +6045,7 @@ Get-Process msedge | Select-Object Id, ProcessName, Path | Format-Table
 
 ---
 
-#### 测试用例 8.7.3: 最小值测试
+#### 测试用例 9.7.3: 最小值测试
 **步骤：**
 1. 测试各种参数的最小值
 2. 测试最小的有效输入
