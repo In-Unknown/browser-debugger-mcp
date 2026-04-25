@@ -54,19 +54,6 @@ process.on('beforeExit', async () => {
 
 const TOOLS: Tool[] = [
   {
-    name: 'get_version_info',
-    description: '取此服务器之时辰版本，以验其已重启并载新码。',
-    inputSchema: {
-      type: 'object',
-      properties: {
-        suggestion: {
-          type: 'string',
-          description: '若器屡败、晦涩、体验差，请报之'
-        }
-      }
-    }
-  },
-  {
     name: 'simulate_action',
     description: '施真机鼠标键盘之动于元素。💡强烈建议：请查看 inspect_element 生成的 Markdown 文件，提取其中的 `[aid="xxx"]` 作为 selector 传入，这将保证 100% 的点击准确率。💡试交互时（如钮不响、框不开），勿用JS点击，必用此器以效真动。拖拽时依次用pressDown、moveTo、release。',
     inputSchema: {
@@ -275,28 +262,6 @@ async function main() {
 
     try {
       switch (name) {
-        case 'get_version_info': {
-          const { suggestion } = args as { suggestion?: string };
-          const startTime = Date.now();
-          try {
-            const versionInfo = pageManager.getVersionInfo();
-            const executionTime = Date.now() - startTime;
-            statsManager.recordCall('get_version_info', true, executionTime, suggestion);
-            return {
-              content: [
-                {
-                  type: 'text',
-                  text: JSON.stringify(versionInfo, null, 2)
-                }
-              ]
-            };
-          } catch (error) {
-            const executionTime = Date.now() - startTime;
-            statsManager.recordCall('get_version_info', false, executionTime, suggestion);
-            throw error;
-          }
-        }
-
         case 'open_page': {
           const { url, browser = 'chrome', retryCount = 0, includeScreenshot, suggestion } = args as { url: string; browser?: 'chrome' | 'edge'; retryCount?: number; includeScreenshot?: boolean; suggestion?: string };
           const startTime = Date.now();

@@ -45,10 +45,6 @@ interface AppConfig {
 }
 
 export class PageManager {
-  // Version information
-  private static readonly VERSION = '1.0.1';
-  private static readonly BUILD_DATE = '2026-04-06';
-
   private pages: Map<string, PageInfo> = new Map();
   private consoleEnvironments: Map<string, ConsoleEnvironment> = new Map();
   
@@ -480,10 +476,10 @@ export class PageManager {
     });
 
     let status = 0;
-    let statusText = 'Unknown';
+    let statusText = '';
     let error: string | undefined;
     let capturedStatus: number | undefined = 0;
-    let capturedStatusText = 'Unknown';
+    let capturedStatusText = '';
 
     page.on('response', async (response) => {
       if (response.url() === url || response.url().startsWith(new URL(url).origin)) {
@@ -513,17 +509,29 @@ export class PageManager {
       if (response) {
         status = response.status();
         statusText = response.statusText();
+        // 如果Playwright返回空字符串，使用后备方案
+        if (!statusText || statusText === '') {
+          statusText = this.getStatusText(status);
+        }
       } else if (capturedStatus !== undefined) {
         status = capturedStatus;
         statusText = capturedStatusText;
+        // 如果捕获的statusText为空，也使用后备方案
+        if (!statusText || statusText === '') {
+          statusText = this.getStatusText(capturedStatus);
+        }
       }
     } catch (err) {
       if (err instanceof Error) {
         error = err.message;
-        
+
         if (capturedStatus !== undefined && capturedStatus !== 0) {
           status = capturedStatus;
           statusText = capturedStatusText;
+          // 如果捕获的statusText为空，使用后备方案
+          if (!statusText || statusText === '') {
+            statusText = this.getStatusText(capturedStatus);
+          }
         } else {
           const urlStatusMatch = url.match(/\/status\/(\d+)(?:\/|$)/);
           if (urlStatusMatch && urlStatusMatch[1]) {
@@ -548,7 +556,22 @@ export class PageManager {
               console.log(`Page loaded despite timeout: ${currentUrl}`);
               status = 200;
               statusText = 'OK';
+            } else {
+              // 为超时错误提供更具体的描述
+              statusText = 'Connection Timed Out';
             }
+          } else if (error.includes('ERR_NAME_NOT_RESOLVED') || error.includes('DNS')) {
+            status = 0;
+            statusText = 'DNS Resolution Failed';
+          } else if (error.includes('ERR_CONNECTION_REFUSED')) {
+            status = 0;
+            statusText = 'Connection Refused';
+          } else if (error.includes('ERR_INVALID_URL') || error.includes('invalid URL')) {
+            status = 0;
+            statusText = 'Invalid URL';
+          } else {
+            // 对于其他错误，提供更具体的描述
+            statusText = 'Network Error';
           }
         }
       }
@@ -693,17 +716,17 @@ export class PageManager {
       pageInfo.url = finalUrl;
     }
 
-    // Now check for duplicate URLs (excluding the current page we just added)
+    // Now check for duplicate URLs (including the current page we just added)
     // Use normalized URLs for comparison to handle trailing slashes and other variations
     const normalizedFinalUrl = this.normalizeUrl(finalUrl);
     const existingSameUrlCount = Array.from(this.pages.entries()).filter(([pageId, p]) =>
-      pageId !== id && this.normalizeUrl(p.url) === normalizedFinalUrl
+      this.normalizeUrl(p.url) === normalizedFinalUrl
     ).length;
 
     let finalError = error;
     let errorCode: string | undefined;
     if (existingSameUrlCount >= 2) {
-      finalError = `Duplicate URL detected: You have opened >= ${existingSameUrlCount + 1} pages with the same URL. Please use refresh_page instead or close redundant pages.`;
+      finalError = `Duplicate URL detected: You have opened >= ${existingSameUrlCount} pages with the same URL. Please use refresh_page instead or close redundant pages.`;
       errorCode = 'DUPLICATE_URL';
     }
 
@@ -846,7 +869,7 @@ export class PageManager {
     const startTime = Date.now();
     
     let status = 0;
-    let statusText = 'Unknown';
+    let statusText = '';
     let error: string | undefined;
     let response: any = null;
 
@@ -855,6 +878,10 @@ export class PageManager {
       if (response) {
         status = response.status();
         statusText = response.statusText();
+        // 如果Playwright返回空字符串，使用后备方案
+        if (!statusText || statusText === '') {
+          statusText = this.getStatusText(status);
+        }
       }
     } catch (err) {
       error = err instanceof Error ? err.message : String(err);
@@ -1042,18 +1069,49 @@ export class PageManager {
     try {
       // Step 1: First, get the object type without serialization
       const typeCheckResponse = await consoleEnv.client.send('Runtime.evaluate', {
-        expression: `(() => { const r = ${code}; return typeof r !== 'object' || r === null ? typeof r : (Object.prototype.toString.call(r)); })()`,
+        expression: code,
         includeCommandLineAPI: true,
-        returnByValue: true,
+        returnByValue: false,
         awaitPromise: true,
-        replMode: false
+        replMode: true  // 修改为true，支持完整的JavaScript语法
       });
 
-      if (typeCheckResponse.exceptionDetails) {
-        throw new Error(typeCheckResponse.exceptionDetails.exception?.description || typeCheckResponse.exceptionDetails.text);
+      // 如果返回的是对象引用，需要获取其类型和值
+      let typeInfo = 'object';
+      if (!typeCheckResponse.exceptionDetails && typeCheckResponse.result) {
+        // 对于基本类型，直接获取值
+        if (typeCheckResponse.result.type !== 'object' && typeCheckResponse.result.type !== 'function') {
+          const valueResponse = await consoleEnv.client.send('Runtime.evaluate', {
+            expression: code,
+            includeCommandLineAPI: true,
+            returnByValue: true,
+            awaitPromise: true,
+            replMode: true
+          });
+          if (!valueResponse.exceptionDetails) {
+            typeInfo = typeof valueResponse.result.value !== 'object' || valueResponse.result.value === null
+              ? typeof valueResponse.result.value
+              : Object.prototype.toString.call(valueResponse.result.value);
+          }
+        } else {
+          // 对于对象类型，获取其类型信息
+          typeInfo = Object.prototype.toString.call(typeCheckResponse.result.subtype || typeCheckResponse.result.type);
+          if (typeInfo === '[object Undefined]') {
+            // 如果无法获取类型信息，使用备用方法
+            const typeExpression = `typeof ${code} !== 'object' || ${code} === null ? typeof ${code} : (Object.prototype.toString.call(${code}))`;
+            const backupTypeResponse = await consoleEnv.client.send('Runtime.evaluate', {
+              expression: typeExpression,
+              includeCommandLineAPI: true,
+              returnByValue: true,
+              awaitPromise: true,
+              replMode: true
+            });
+            if (!backupTypeResponse.exceptionDetails) {
+              typeInfo = backupTypeResponse.result.value;
+            }
+          }
+        }
       }
-
-      const typeInfo = typeCheckResponse.result.value;
 
       // Step 2: Handle special object types (Map, Set, Date, etc.)
       if (typeInfo === '[object Map]') {
@@ -1102,13 +1160,13 @@ export class PageManager {
           throw new Error(dateResponse.exceptionDetails.exception?.description || dateResponse.exceptionDetails.text);
         }
       } else if (typeof typeInfo === 'string' && typeInfo.startsWith('[object') && typeInfo !== '[object Object]') {
-        // Handle other special objects (RegExp, Error, etc.) - exclude plain objects
+        // Handle other special objects (RegExp, Error, Function, DOM elements, etc.) - exclude plain objects
         const specialResponse = await consoleEnv.client.send('Runtime.evaluate', {
-          expression: `(() => { const obj = ${code}; if (obj instanceof RegExp) return { __type: 'RegExp', source: obj.source, flags: obj.flags }; else if (obj instanceof Error) return { __type: 'Error', name: obj.name, message: obj.message }; else return { __type: 'Object', constructor: obj.constructor.name }; })()`,
+          expression: `(() => { const obj = ${code}; if (obj instanceof RegExp) return { __type: 'RegExp', source: obj.source, flags: obj.flags }; else if (obj instanceof Error) return { __type: 'Error', name: obj.name, message: obj.message }; else if (typeof obj === 'function') return { __type: 'Function', signature: obj.toString() }; else if (obj && typeof obj === 'object' && obj.constructor && obj.constructor.name && obj.constructor.name.includes('Element')) { return { __type: 'DOMElement', tagName: obj.tagName, id: obj.id, className: obj.className, childElementCount: obj.childElementCount }; } else return { __type: 'Object', constructor: obj.constructor ? obj.constructor.name : 'Object' }; })()`,
           includeCommandLineAPI: true,
           returnByValue: true,
           awaitPromise: true,
-          replMode: false
+          replMode: true
         });
 
         if (!specialResponse.exceptionDetails) {
@@ -1124,7 +1182,7 @@ export class PageManager {
           includeCommandLineAPI: true,
           returnByValue: true,
           awaitPromise: true,
-          replMode: false
+          replMode: true  // 修改为true以支持完整语法
         });
 
         if (response.exceptionDetails) {
@@ -1142,6 +1200,14 @@ export class PageManager {
         // Apply string length limit if result is a string
         if (typeof result === 'string' && result.length > this.MAX_STRING_LENGTH) {
           result = result.substring(0, this.MAX_STRING_LENGTH) + '... [truncated]';
+        }
+
+        // 对于数组类型，添加info字段提供访问提示
+        if (Array.isArray(result)) {
+          // 确保result有info字段
+          if (typeof (result as any).info === 'undefined') {
+            (result as any).info = `这是一个包含${result.length}个元素的数组，请使用 result[0] 等方式访问具体元素`;
+          }
         }
       }
     } catch (err) {
@@ -1393,8 +1459,9 @@ export class PageManager {
 
             const isNativeInteractive = ['button','input','select','textarea','a'].includes(tagName);
             const isStructural  = ['div','section','article','header','footer','nav','aside','main','form','span'].includes(tagName);
-            
-            if (!isNativeInteractive && !isStructural) return;
+            const isContent     = ['h1','h2','h3','h4','h5','h6','p'].includes(tagName);
+
+            if (!isNativeInteractive && !isStructural && !isContent) return;
 
             const text = Array.from(elItem.childNodes) 
               .filter(n => n.nodeType === Node.TEXT_NODE) 
@@ -1618,11 +1685,12 @@ export class PageManager {
     targetSelector?: string;
     steps?: number;
     nonlinear?: boolean;
+    timeout?: number;  // 添加自定义超时时间参数
   }): Promise<any> {
     const pageInfo = this.pages.get(pageId);
     if (!pageInfo) return { success: false, error: `Page with id ${pageId} not found` };
 
-    const { x, y, targetSelector, steps = 10, nonlinear = false } = options || {};
+    const { x, y, targetSelector, steps = 10, nonlinear = false, timeout = 5000 } = options || {};
 
     try {
       // Ensure execution context is ready before performing actions
@@ -1646,7 +1714,7 @@ export class PageManager {
               el.style.opacity = '1';
               el.style.display = el.style.display === 'none' ? '' : el.style.display;
             });
-            await clickElement.click({ timeout: 5000, force: true });
+            await clickElement.click({ timeout, force: true });
           } else {
             // Element has no valid bounding box (width or height is 0), use JavaScript to trigger click
             await clickElement.evaluate(el => {
@@ -1670,7 +1738,7 @@ export class PageManager {
           const hoverElement = pageInfo.page.locator(selector).first();
           const hoverCount = await hoverElement.count();
           if (hoverCount === 0) return { success: false, error: `Element matching selector "${selector}" not found in DOM.` };
-          await hoverElement.hover({ timeout: 5000 });
+          await hoverElement.hover({ timeout });
           return { success: true, message: `Successfully hovered over element matching selector "${selector}"` };
 
         case 'fill':
@@ -1684,7 +1752,7 @@ export class PageManager {
             el.style.opacity = '1';
             el.style.display = el.style.display === 'none' ? '' : el.style.display;
           });
-          await fillElement.fill(value || '', { timeout: 5000, force: true });
+          await fillElement.fill(value || '', { timeout, force: true });
           return { success: true, message: `Successfully filled element matching selector "${selector}" with value "${value}"` };
 
         case 'focus':
@@ -1692,7 +1760,7 @@ export class PageManager {
           const focusElement = pageInfo.page.locator(selector).first();
           const focusCount = await focusElement.count();
           if (focusCount === 0) return { success: false, error: `Element matching selector "${selector}" not found in DOM.` };
-          await focusElement.focus({ timeout: 5000 });
+          await focusElement.focus({ timeout });
           return { success: true, message: `Successfully focused on element matching selector "${selector}"` };
 
         case 'pressDown':
@@ -1843,6 +1911,14 @@ export class PageManager {
               return `[${value.__type}]`;
           }
         } else {
+          // 处理函数类型
+          if (value.__type === 'Function') {
+            return value.signature || 'function() { ... }';
+          }
+          // 处理DOM元素类型
+          if (value.__type === 'DOMElement') {
+            return `<${value.tagName.toLowerCase()}${value.id ? '#' + value.id : ''}${value.className ? '.' + value.className.split(' ').join('.') : ''}> (${value.childElementCount} children)`;
+          }
           const keys = Object.keys(value).slice(0, 3);
           const preview = keys.map(key => `${key}: ${this.generatePreview(value[key], 30)}`).join(', ');
           return `{${preview}${keys.length < Object.keys(value).length ? '...' : ''}}`;
@@ -1934,13 +2010,5 @@ export class PageManager {
     this.initEdgePromise = null;
     
     this.pages.clear();
-  }
-
-  getVersionInfo(): { version: string; buildDate: string; timestamp: number } {
-    return {
-      version: PageManager.VERSION,
-      buildDate: PageManager.BUILD_DATE,
-      timestamp: Date.now()
-    };
   }
 }
