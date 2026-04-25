@@ -440,7 +440,7 @@ Get-Process msedge | Select-Object Id, ProcessName, Path | Format-Table
 
 ---
 
-#### 测试用例 2.1.4.1: 已关闭页面自动清理
+##### 测试用例 2.1.4.1: 已关闭页面自动清理
 **测试目标：** 验证当页面被关闭时，系统自动从内存中移除。
 
 **步骤：**
@@ -651,7 +651,7 @@ Get-Process msedge | Select-Object Id, ProcessName, Path | Format-Table
 
 ---
 
-#### 测试用例 2.1.7: Edge登录状态持久化完整测试（强制执行）
+#### 测试用例 2.1.8: Edge登录状态持久化完整测试（强制执行）
 **测试目标：** 验证 Edge 浏览器的登录状态在完全关闭浏览器后依然保持，而 Chrome 浏览器的登录状态在关闭后会丢失。
 
 **测试步骤：**
@@ -848,7 +848,7 @@ Get-Process msedge | Select-Object Id, ProcessName, Path | Format-Table
 
 ---
 
-#### 测试用例 2.1.8: 多网站持久化登录完整测试（用户交互模式）
+#### 测试用例 2.1.9: 多网站持久化登录完整测试（用户交互模式）
 **测试目标：** 验证多个网站（站酷、GitHub、其他网站）的登录状态在完全关闭浏览器后依然保持，采用用户交互模式进行登录操作。
 
 **测试策略：**
@@ -1147,7 +1147,7 @@ Get-Process msedge | Select-Object Id, ProcessName, Path | Format-Table
 
 ---
 
-#### 测试用例 2.2.4: includeScreenshot参数测试
+#### 测试用例 2.2.3: includeScreenshot参数测试
 **前置步骤：** 打开一个页面
 
 **分别调用：**
@@ -1165,7 +1165,7 @@ Get-Process msedge | Select-Object Id, ProcessName, Path | Format-Table
 
 ---
 
-#### 测试用例 2.2.5: timeout参数测试
+#### 测试用例 2.2.4: timeout参数测试
 **调用：**
 ```json
 {
@@ -1184,7 +1184,7 @@ Get-Process msedge | Select-Object Id, ProcessName, Path | Format-Table
 
 ---
 
-#### 测试用例 2.2.3: 刷新不存在的页面（错误处理）
+#### 测试用例 2.2.5: 刷新不存在的页面（错误处理）
 **调用：**
 ```json
 {
