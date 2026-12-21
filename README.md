@@ -2,82 +2,65 @@
 
 A powerful Model Context Protocol (MCP) server that provides comprehensive browser debugging capabilities using Playwright. This server enables AI assistants to interact with web pages programmatically, making it ideal for automated testing, web scraping, and browser automation tasks.
 
-## Features
+## Quick start
 
-### Core Capabilities
+Use Node.js 22 or 24 LTS and npm on a desktop with a graphical session. The default `chrome` option opens Playwright's Chromium in a visible window. No personal configuration is required.
 
-- **Page Management**: Open, refresh, close, and list web pages with ease
-- **JavaScript Execution**: Execute JavaScript code in page context or isolated console environments
-- **Element Inspection**: Inspect DOM elements and retrieve detailed information
-- **Action Simulation**: Simulate user interactions like clicks, form submissions, and keyboard input
-- **Console Integration**: Full browser console integration with history tracking
-
-### Advanced Features
-
-- **Dual Browser Engine Support**: Choose between Chrome and Edge browsers
-- **Local Development Server Detection**: Automatically detect and work with local dev servers
-- **Framework Detection**: Identify React, Vue, Angular, and Svelte frameworks automatically
-- **Statistics Tracking**: Monitor tool usage and gather user feedback
-- **Screenshot Support**: Capture page screenshots on demand
-- **Error Handling**: Robust error handling with detailed error messages
-- **Retry Mechanism**: Built-in retry logic for unreliable network conditions
-
-## Installation
-
-### Prerequisites
-
-- Node.js 18 or higher
-- npm or yarn package manager
-- Chrome or Edge browser installed
-
-### Setup
-
-1. Clone this repository:
-```bash
-git clone <repository-url>
+```sh
+git clone https://github.com/In-Unknown/browser-debugger-mcp.git browser-debugger
 cd browser-debugger
-```
-
-2. Install dependencies:
-```bash
-npm install
-```
-
-3. Build the project:
-```bash
+npm ci
+npx playwright install chromium
 npm run build
+node -p "require('node:path').resolve('dist/index.js')"
 ```
 
-## Usage
+The last command prints the absolute entry path. On Linux, if system libraries are missing, use `npx playwright install --with-deps chromium`. After pulling updates, rerun the install and build commands.
 
-### Starting the MCP Server
+## Connect an MCP client
 
-```bash
-npm start
+Use a stdio server with command `node` and the absolute entry path as its only argument. If the client cannot find Node, use the path printed by `node -p "process.execPath"`. Restart the client or reload MCP after editing the configuration.
+
+For Codex, add this table to the user configuration. Replace the example path with the entry path printed above. On Windows, use forward slashes, e.g. `C:/projects/browser-debugger/dist/index.js`.
+
+```toml
+[mcp_servers.playwright_browser]
+command = "node"
+args = ["/absolute/path/to/browser-debugger/dist/index.js"]
 ```
 
-Or for development with auto-rebuild:
-```bash
-npm run dev
-```
-
-### Configuration
-
-Create a `browser-config.json` file in the project root:
+For clients using JSON configuration:
 
 ```json
 {
-  "userDataDir": "./.browser-data",
-  "extensionPaths": [],
-  "extensionsDir": "./.extensions",
-  "viewport": {
-    "width": 1280,
-    "height": 720
+  "mcpServers": {
+    "playwright_browser": {
+      "command": "node",
+      "args": ["/absolute/path/to/browser-debugger/dist/index.js"]
+    }
   }
 }
 ```
 
-**Note**: `browser-config.json` is user-specific and should not be committed to version control.
+The client starts the server. A manual `npm start` waits for MCP messages on standard input.
+
+### Verify the installation
+
+Check that the client lists eight tools. Call `open_page` with `{"url":"about:blank"}`. Use the returned `id` as `pageId` in `console_execute` with `code` set to `1 + 1`. Expect `result: 2`. Finish with `close_page` for that ID.
+
+### Optional Edge configuration
+
+For a persistent profile, install Microsoft Edge and set `browser` to `edge`. The default dedicated profile lives in `.browser-data` in the project root. To customize it, create an untracked `browser-config.json` in the project root and set an absolute path to a dedicated profile.
+
+```json
+{
+  "userDataDir": "/absolute/path/to/dedicated-edge-profile",
+  "extensionPaths": [],
+  "viewport": { "width": 1280, "height": 720 }
+}
+```
+
+## Usage
 
 ### Available MCP Tools
 
@@ -99,68 +82,34 @@ Create a `browser-config.json` file in the project root:
   - Parameters: `suggestion`
   - Returns: Array of page information with IDs and metadata
 
-#### JavaScript Execution
+#### JavaScript execution
 
-- **`execute_js`**: Execute JavaScript in page context
-  - Parameters: `pageId`, `script`, `includeScreenshot`, `suggestion`
-  - Returns: Execution result and context information
+- `console_execute` takes `pageId` and `code`. It evaluates JavaScript once in the page context, supports top-level await and keeps variables until navigation.
+- `get_console_history` takes `pageId` and returns up to 100 previous evaluations for that page.
 
-- **`console_execute`**: Execute code in isolated console environment
-  - Parameters: `pageId`, `code`, `resetContext`, `suggestion`
-  - Returns: Result with persistent variable support
+#### Reading and interacting with a page
 
-- **`get_console_history`**: Get console execution history
-  - Parameters: `pageId`, `suggestion`
-  - Returns: Array of past executions with timestamps
+- `inspect_element` takes `pageId` and `selector`. The default JSON mode returns layout and styles. Use `format: "markdown"` for a structure preview with selectors. Use `format: "text"` to read rendered text, including loaded text below the viewport.
+- `simulate_action` takes `pageId` and `action`. Available actions are `click`, `hover`, `fill`, `focus`, `waitFor`, `pressDown`, `moveTo` and `release`. Use `selector` for an element, `value` for text input and `timeout` for the wait in milliseconds. To wait for a result after a click, supply `waitForSelector`. If `actionPerformed` is true on timeout, inspect the page before retrying.
 
-#### Page Interaction
+Call `inspect_element` with the following arguments, substituting the page ID:
 
-- **`inspect_element`**: Inspect a DOM element
-  - Parameters: `pageId`, `selector`, `suggestion`
-  - Returns: Detailed element information including attributes and computed styles
+```json
+{
+  "pageId": "PAGE_ID",
+  "selector": "body",
+  "format": "text",
+  "includeLinks": true
+}
+```
 
-- **`simulate_action`**: Simulate user actions
-  - Parameters: `pageId`, `actionType`, `selector`, `options`, `suggestion`
-  - Returns: Action result and page state changes
+Pass `nextCursor` back as `cursor` on the same page and selector until it is null. Text and links are batched independently. Set `maxChars` to 1-30000 (default 12000). On `CONTENT_CHANGED`, restart without the cursor. Load additional results on the site before reading them.
+
+Use `includeScreenshot: true` with `open_page`, `refresh_page` or `inspect_element` for a PNG image content block. For element screenshots, use `screenshotScale` between 0 (exclusive) and 1 (inclusive).
 
 ## Development
 
-### Project Structure
-
-```
-browser-debugger/
-├── src/
-│   ├── index.ts          # Main MCP server entry point
-│   ├── PageManager.ts    # Page management and browser automation
-│   └── StatsManager.ts   # Statistics and usage tracking
-├── dist/                 # Compiled JavaScript output
-├── package.json          # Project configuration
-├── tsconfig.json         # TypeScript configuration
-├── TESTING_PLAN.md       # Comprehensive test plan
-└── TEST_REPORT.md        # Test execution results
-```
-
-### Building
-
-```bash
-npm run build
-```
-
-### Testing
-
-The project includes a comprehensive test plan in `TESTING_PLAN.md`. Tests should be executed through MCP client calls rather than traditional test files.
-
-## Browser Engine Support
-
-### Chrome (Default)
-- Headless and headed modes supported
-- Extension support available
-- Standard DevTools Protocol
-
-### Edge
-- Persistent user context (reuses browser instance)
-- Same capabilities as Chrome
-- Recommended for long-running sessions
+Run `npm run build` to compile TypeScript into `dist/`. Use `npm run dev` to compile and start the stdio server. Verify the build through the MCP client using the steps above.
 
 ## Framework Detection
 
