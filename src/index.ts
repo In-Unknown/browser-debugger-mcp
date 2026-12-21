@@ -68,14 +68,42 @@ process.on('beforeExit', async () => {
 const TOOLS: Tool[] = [
   {
     name: 'simulate_action',
-    description: '点击、悬停、填表、聚焦或拖动。可用 inspect_element 返回的选择器。waitFor 等待目标出现；waitForSelector 可在动作后等待结果。',
+    description: '网页鼠标、填表和键盘操作。单键或连续快捷键用 press，逐字输入用 type，跨组按住键或混合输入用 sequence。',
     inputSchema: {
       type: 'object',
       properties: {
         pageId: { type: 'string' },
-        selector: { type: 'string', description: '目标元素之CSS选择器。click、hover、fill、focus必之，pressDown、release、moveTo可用坐标代之' },
-        action: { type: 'string', enum:['click', 'hover', 'fill', 'focus', 'pressDown', 'release', 'moveTo', 'waitFor'], description: '所施之动。pressDown：按下鼠标以始拖。release：松开以终拖。moveTo：移鼠标至目标（可曲路以效真）。' },
-        value: { type: 'string', description: '若动为fill，则填此文' },
+        selector: { type: 'string', description: '键盘操作默认使用当前焦点。提供时只在开始时聚焦一次，Tab 可切换焦点。click、hover、fill、focus、waitFor 必填。' },
+        action: { type: 'string', enum: ['click', 'hover', 'fill', 'focus', 'pressDown', 'release', 'moveTo', 'waitFor', 'press', 'type', 'sequence'], description: 'pressDown 和 release 操作鼠标左键。键盘按住与松开使用 sequence 中的 down 和 up。' },
+        value: { type: 'string', description: 'fill 替换整个输入框，type 在光标处逐字输入。' },
+        key: {
+          description: 'press 用 "Enter" 或 "Ctrl+A"。连续操作用 ["Ctrl+A","Backspace","Tab"]，每组松开后再执行下一组。',
+          oneOf: [
+            { type: 'string', minLength: 1 },
+            { type: 'array', minItems: 1, items: { type: 'string', minLength: 1 } }
+          ]
+        },
+        delay: { type: 'integer', minimum: 0, description: 'type 和序列中 text 的字符间隔，单位毫秒，默认 0。' },
+        sequence: {
+          type: 'array', minItems: 1,
+          description: '如 ["Ctrl+A",{"text":"论文"},"Enter"] 或 [{"down":["Ctrl"],"press":"K"},{"press":"J"}]。组内依次 up、down、press 或 text、暂停、等待。结束或出错自动松键，failedStep 从 1 开始。',
+          items: {
+            oneOf: [
+              { type: 'string', description: '一次按下并松开的快捷键，如 Ctrl+K。' },
+              {
+                type: 'object', additionalProperties: false, minProperties: 1,
+                properties: {
+                  up: { type: 'array', minItems: 1, items: { type: 'string' } },
+                  down: { type: 'array', minItems: 1, items: { type: 'string' } },
+                  press: { type: 'string' },
+                  text: { type: 'string' },
+                  delayMs: { type: 'integer', minimum: 0 },
+                  waitForSelector: { type: 'string' }
+                }
+              }
+            ]
+          }
+        },
         x: { type: 'number', description: 'moveTo之横坐标，或pressDown/release之坐标。' },
         y: { type: 'number', description: 'moveTo之纵坐标，或pressDown/release之坐标。' },
         targetSelector: { type: 'string', description: 'moveTo时目标元素之CSS选择器（可代x/y）。' },
@@ -466,31 +494,10 @@ async function main() {
         }
 
         case 'simulate_action': {
-          const { pageId, selector, action, value, suggestion, x, y, targetSelector, steps, nonlinear, timeout, waitForSelector } = args as {
-            pageId: string; 
-            selector: string; 
-            action: string; 
-            value?: string;
-            suggestion?: string;
-            x?: number;
-            y?: number;
-            targetSelector?: string;
-            steps?: number;
-            nonlinear?: boolean;
-            timeout?: number;
-            waitForSelector?: string;
-          };
+          const { pageId, selector, action, value, suggestion, ...options } = args;
           const startTime = Date.now();
           try {
-            const result = await pageManager.simulateAction(pageId, selector, action, value, {
-              x,
-              y,
-              targetSelector,
-              steps,
-              nonlinear,
-              timeout,
-              waitForSelector
-            }); 
+            const result = await pageManager.simulateAction(pageId, selector, action, value, options);
             const executionTime = Date.now() - startTime;
             statsManager.recordCall('simulate_action', result.success, executionTime, suggestion);
             return { isError: !result.success, content:[{ type: 'text', text: JSON.stringify(result, null, 2) }] };

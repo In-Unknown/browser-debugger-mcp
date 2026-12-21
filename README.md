@@ -90,7 +90,7 @@ For a persistent profile, install Microsoft Edge and set `browser` to `edge`. Th
 #### Reading and interacting with a page
 
 - `inspect_element` takes `pageId` and `selector`. The default JSON mode returns layout and styles. Use `format: "markdown"` for a structure preview with selectors. Use `format: "text"` to read rendered text, including loaded text below the viewport.
-- `simulate_action` takes `pageId` and `action`. Available actions are `click`, `hover`, `fill`, `focus`, `waitFor`, `pressDown`, `moveTo` and `release`. Use `selector` for an element, `value` for text input and `timeout` for the wait in milliseconds. To wait for a result after a click, supply `waitForSelector`. If `actionPerformed` is true on timeout, inspect the page before retrying.
+- `simulate_action` takes `pageId` and `action`. Available actions are `click`, `hover`, `fill`, `focus`, `waitFor`, `pressDown`, `moveTo`, `release`, `press`, `type` and `sequence`. Use `selector` for an element, `value` for text input and `timeout` for the wait in milliseconds. To wait for a result after a click, supply `waitForSelector`. If `actionPerformed` is true on timeout, inspect the page before retrying.
 
 Call `inspect_element` with the following arguments, substituting the page ID:
 
@@ -106,6 +106,45 @@ Call `inspect_element` with the following arguments, substituting the page ID:
 Pass `nextCursor` back as `cursor` on the same page and selector until it is null. Text and links are batched independently. Set `maxChars` to 1-30000 (default 12000). On `CONTENT_CHANGED`, restart without the cursor. Load additional results on the site before reading them.
 
 Use `includeScreenshot: true` with `open_page`, `refresh_page` or `inspect_element` for a PNG image content block. For element screenshots, use `screenshotScale` between 0 (exclusive) and 1 (inclusive).
+
+#### Keyboard shortcuts and sequences
+
+Use `action: "press"` with `key: "Enter"` or `key: "Ctrl+Shift+K"`. For consecutive shortcuts, pass an array. Each shortcut is released before the next one starts. This example clears the current field and moves focus to the next one:
+
+```json
+{"pageId": "PAGE_ID", "action": "press", "key": ["Ctrl+A", "Backspace", "Tab"]}
+```
+
+Use `action: "type"` with `value` to type at the caret. Optional `delay` sets milliseconds between characters. Keyboard actions use the current focus unless you specify a `selector`, which is focused once at the start.
+
+To select the previous query, type a new one, submit and wait for the result in a single call to `simulate_action`:
+
+```json
+{
+  "pageId": "PAGE_ID",
+  "selector": "input[name=q]",
+  "action": "sequence",
+  "sequence": ["ControlOrMeta+A", {"text": "solar cells"}, "Enter"],
+  "waitForSelector": "#results",
+  "timeout": 10000
+}
+```
+
+Each string taps one shortcut. For explicit key state, each group runs `up`, `down`, `press` or `text`, `delayMs`, then `waitForSelector`, in that order. This example holds Control across two shortcuts and releases Shift before the second:
+
+```json
+{
+  "pageId": "PAGE_ID",
+  "action": "sequence",
+  "sequence": [
+    {"down": ["Ctrl", "Shift"], "press": "K"},
+    {"up": ["Shift"], "press": "J"},
+    {"up": ["Ctrl"]}
+  ]
+}
+```
+
+Use `Plus` for the plus key in a chord. A sequence releases remaining held keys at the end or on failure. The default timeout is 5000 ms for the whole request. On error, check `phase`, `completedSteps`, `failedStep` (one-based when applicable) and `actionPerformed` before retrying. Earlier actions can already have changed the page. Keyboard events target web content, so system and browser UI shortcuts may not apply.
 
 ## Development
 

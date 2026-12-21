@@ -4,6 +4,7 @@ import { promises as fs } from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import sharp from 'sharp';
+import { runKeyboard, type KeyboardOptions } from './KeyboardActions.js';
 import { createHash } from 'node:crypto';
 
 interface InspectOptions {
@@ -182,6 +183,7 @@ export class PageManager {
   
   private config: AppConfig | null = null;
   private mousePositions = new WeakMap<Page, { x: number; y: number }>();
+  private activeInput = new WeakSet<Page>();
   private deterministicSeed = 12345;
   
 
@@ -1573,14 +1575,13 @@ export class PageManager {
     }
   }
 
-  async simulateAction(pageId: string, selector: string | undefined, action: string, value?: string, options?: {
+  async simulateAction(pageId: string, selector: string | undefined, action: string, value?: string, options?: KeyboardOptions & {
     x?: number;
     y?: number;
     targetSelector?: string;
     steps?: number;
     nonlinear?: boolean;
     timeout?: number;
-    waitForSelector?: string;
   }): Promise<{ success: boolean; message?: string; error?: string; actionPerformed?: boolean }> {
     const page = this.pages.get(pageId)?.page;
     if (!page || page.isClosed()) return { success: false, error: `Page with id ${pageId} not found` };
@@ -1599,7 +1600,14 @@ export class PageManager {
       return /^\[aid=["']a-/.test(target) ? locator : locator.first();
     };
 
+    if (action !== 'waitFor' && this.activeInput.has(page)) {
+      return { success: false, actionPerformed: false, error: 'Input already in progress on this page. Retry after it finishes.' };
+    }
+    if (action !== 'waitFor') this.activeInput.add(page);
     try {
+      if (action === 'press' || action === 'type' || action === 'sequence') {
+        return await runKeyboard(page, locate, deadline, selector, action, value, options ?? {});
+      }
       if (action === 'click' || action === 'hover' || action === 'fill' || action === 'focus') {
         if (!selector) return { success: false, error: `${action} requires a selector` };
         const element = locate(selector);
@@ -1661,6 +1669,8 @@ export class PageManager {
       return { success: true, message: `Completed ${action}` };
     } catch (err) {
       return { success: false, error: err instanceof Error ? err.message : String(err) };
+    } finally {
+      if (action !== 'waitFor') this.activeInput.delete(page);
     }
   }
 
