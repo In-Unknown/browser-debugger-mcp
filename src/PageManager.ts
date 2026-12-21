@@ -1,9 +1,74 @@
 // PageManager.ts
-import { Page, Browser, BrowserContext, CDPSession } from 'playwright';
+import { Page, Browser, BrowserContext, CDPSession, Locator } from 'playwright';
 import { promises as fs } from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import sharp from 'sharp';
+import { createHash } from 'node:crypto';
+
+interface InspectOptions {
+  includeScreenshot?: boolean;
+  screenshotScale?: number;
+  maxChars?: number;
+  includeLinks?: boolean;
+  cursor?: string;
+}
+
+interface TextLink {
+  text: string;
+  href: string;
+}
+
+function readTextPage(
+  pageId: string, selector: string, url: string, text: string, links: TextLink[],
+  includeLinks: boolean, maxChars: number, cursor?: string
+) {
+  const version = createHash('sha256')
+    .update(JSON.stringify([pageId, selector, url, text, includeLinks, links]))
+    .digest('hex').slice(0, 24);
+  const chars = Array.from(text);
+  let start = 0;
+  let linkStart = 0;
+  if (cursor !== undefined) {
+    const [signature, , offset, linkOffset] = cursor.split('.');
+    if (signature !== version) {
+      return { success: false, errorCode: 'CONTENT_CHANGED', error: '页面内容、链接或读取范围已变化，请移除 cursor 从头读取。' };
+    }
+    start = Number(offset);
+    linkStart = Number(linkOffset);
+    if (start > chars.length || linkStart > links.length) {
+      return { success: false, error: 'cursor 超出读取范围，请使用返回的 nextCursor。' };
+    }
+  }
+
+  let end = Math.min(start + maxChars, chars.length);
+  if (end < chars.length) {
+    const boundary = Math.max(start, end - Math.floor(maxChars / 4));
+    for (let i = end - 1; i >= boundary; i--) {
+      if (chars[i] === '\n') {
+        end = i + 1;
+        break;
+      }
+    }
+  }
+  // A dense navigation area must not crowd out the entire body of text.
+  let linkEnd = linkStart;
+  let linkChars = 0;
+  while (linkEnd < links.length && linkEnd - linkStart < 40) {
+    const link = links[linkEnd];
+    linkChars += link.text.length + link.href.length;
+    if (linkChars > 8000 && linkEnd > linkStart) break;
+    linkEnd++;
+  }
+  const hasMore = end < chars.length || linkEnd < links.length;
+  return {
+    success: true, format: 'text', selector,
+    text: chars.slice(start, end).join(''), start, end, totalChars: chars.length,
+    ...(includeLinks && { links: links.slice(linkStart, linkEnd), totalLinks: links.length }),
+    hasMore,
+    nextCursor: hasMore ? `${version}.${Number(includeLinks)}.${end}.${linkEnd}` : null
+  };
+}
 
 interface PageInfo {
   page: Page;
@@ -44,9 +109,71 @@ interface AppConfig {
   deterministicNonlinearPath?: boolean;
 }
 
+
+const SERIALIZE_CONSOLE_RESULT = `function () {
+  const active = new WeakSet();
+  let remaining = 300;
+  let textBudget = 30000;
+  const clip = (text, limit = 10000) => {
+    const count = Math.min(limit, textBudget);
+    textBudget -= Math.min(text.length, count);
+    return text.length > count ? text.slice(0, count) + '… [truncated]' : text;
+  };
+  function visit(value, depth) {
+    if (--remaining < 0 || depth > 6) return { __type: 'Truncated' };
+    if (typeof value === 'string') return clip(value);
+    if (typeof value === 'bigint') return String(value) + 'n';
+    if (typeof value === 'number' && (!Number.isFinite(value) || Object.is(value, -0))) {
+      return Object.is(value, -0) ? '-0' : String(value);
+    }
+    if (typeof value === 'function' || typeof value === 'symbol') return { __type: typeof value };
+    if (value === undefined) return { __type: 'Undefined' };
+    if (value === null || typeof value !== 'object') return value;
+    if (active.has(value)) return { __type: 'Circular' };
+    active.add(value);
+    try {
+      if (value instanceof Date) return { __type: 'Date', isoString: Date.prototype.toJSON.call(value), timestamp: Date.prototype.getTime.call(value) };
+      if (value instanceof RegExp) return { __type: 'RegExp', source: clip(value.source), flags: value.flags };
+      if (value instanceof Error) return { __type: 'Error', name: value.name, message: clip(value.message) };
+      if (value instanceof Element) return { __type: 'DOMElement', tagName: value.tagName, id: clip(value.id, 200), childElementCount: value.childElementCount };
+      if (value instanceof Map || value instanceof Set) {
+        const map = value instanceof Map;
+        const entries = [];
+        const iterator = map ? Map.prototype.entries.call(value) : Set.prototype.values.call(value);
+        for (const entry of iterator) {
+          entries.push(visit(entry, depth + 1));
+          if (entries.length >= 10 || remaining < 1) break;
+        }
+        return { __type: map ? 'Map' : 'Set', size: value.size, entries };
+      }
+      if (Array.isArray(value)) {
+        const result = [];
+        for (let i = 0; i < Math.min(value.length, 100) && remaining > 0; i++) {
+          const property = Object.getOwnPropertyDescriptor(value, i);
+          result.push(property && 'value' in property ? visit(property.value, depth + 1) : null);
+        }
+        return result;
+      }
+      const result = Object.create(null);
+      for (const key of Object.keys(value).slice(0, 100)) {
+        if (remaining < 1 || textBudget < 1) break;
+        const property = Object.getOwnPropertyDescriptor(value, key);
+        result[clip(key, 300)] = property && 'value' in property ? visit(property.value, depth + 1) : { __type: 'Accessor' };
+      }
+      return result;
+    } finally {
+      active.delete(value);
+    }
+  }
+  return visit(this, 0);
+}`;
+
 export class PageManager {
   private pages: Map<string, PageInfo> = new Map();
   private consoleEnvironments: Map<string, ConsoleEnvironment> = new Map();
+  private pendingConsoleEnvironments = new Map<string, Promise<ConsoleEnvironment | undefined>>();
+  private pageIds = new WeakMap<Page, string>();
+  private explicitlyOpened = new WeakSet<Page>();
   
   // Dual Engines
   private localBrowser: Browser | null = null;
@@ -54,13 +181,10 @@ export class PageManager {
   private edgeContext: BrowserContext | null = null;
   
   private config: AppConfig | null = null;
-  private currentMousePos = { x: 0, y: 0 };
+  private mousePositions = new WeakMap<Page, { x: number; y: number }>();
   private deterministicSeed = 12345;
   
-  // Performance limits for object serialization
-  private readonly MAX_OBJECT_PROPERTIES = 1000;
-  private readonly MAX_ARRAY_LENGTH = 100;
-  private readonly MAX_STRING_LENGTH = 10000;
+
   
   // Init Locks to prevent parallel startup collisions
   private initLocalPromise: Promise<void> | null = null;
@@ -92,27 +216,16 @@ export class PageManager {
     return `MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA${base64Part}`;
   }
 
-  private normalizeUrl(url: string): string {
-    try {
-      const parsed = new URL(url);
-      // Remove trailing slash
-      let pathname = parsed.pathname;
-      if (pathname.endsWith('/') && pathname.length > 1) {
-        pathname = pathname.slice(0, -1);
-      }
-      parsed.pathname = pathname;
-      return parsed.toString();
-    } catch (e) {
-      // If URL parsing fails, return as-is
-      return url;
-    }
-  }
-
   private async withTimeout<T>(promise: Promise<T>, timeoutMs: number, operation: string): Promise<T> {
+    let timer: ReturnType<typeof setTimeout> | undefined;
     const timeoutPromise = new Promise<T>((_, reject) => {
-      setTimeout(() => reject(new Error(`${operation} timeout after ${timeoutMs}ms`)), timeoutMs);
+      timer = setTimeout(() => reject(new Error(`${operation} timeout after ${timeoutMs}ms`)), timeoutMs);
     });
-    return Promise.race([promise, timeoutPromise]);
+    try {
+      return await Promise.race([promise, timeoutPromise]);
+    } finally {
+      clearTimeout(timer);
+    }
   }
 
   private async fixExtensionKeys(extensionDir: string): Promise<void> {
@@ -125,7 +238,7 @@ export class PageManager {
       if (!manifest.key) {
         manifest.key = this.generateStaticKey(extensionDir);
         await fs.writeFile(manifestPath, JSON.stringify(manifest, null, 2), 'utf-8');
-        console.log(`Fixed extension key: ${path.basename(extensionDir)}`);
+        console.error(`Fixed extension key: ${path.basename(extensionDir)}`);
       }
     } catch (e) {
       console.error(`Failed to fix extension key for ${extensionDir}:`, e);
@@ -145,9 +258,20 @@ export class PageManager {
         viewport: this.config.viewport || { width: 1280, height: 720 } 
       });
       
+      const browser = this.localBrowser;
+      browser.once('disconnected', () => {
+        if (this.localBrowser === browser) {
+          this.localBrowser = null;
+          this.localContext = null;
+        }
+      });
       this.setupContextListeners(this.localContext, 'chrome');
     })();
-    await this.initLocalPromise;
+    try {
+      await this.initLocalPromise;
+    } finally {
+      this.initLocalPromise = null;
+    }
   }
 
   private async initializeEdge(): Promise<void> {
@@ -181,7 +305,7 @@ export class PageManager {
                 console.error(`Failed to process extension ${id}:`, e);
               }
             }
-            console.log(`Loaded ${allResolvedPaths.length} extensions from ${this.config.extensionsDir}`);
+            console.error(`Loaded ${allResolvedPaths.length} extensions from ${this.config.extensionsDir}`);
           } catch (e) {
             console.error("Failed to scan extensions directory:", e);
           }
@@ -191,23 +315,7 @@ export class PageManager {
           allResolvedPaths.push(...this.config.extensionPaths);
         }
 
-        const clearSessionFiles = async () => {
-          const sessionsDir = path.join(this.config!.userDataDir, 'Default', 'Sessions');
-          try {
-            const files: string[] = await fs.readdir(sessionsDir);
-            console.log(`Found ${files.length} session files to clear`);
-            for (const file of files) {
-              const filePath = path.join(sessionsDir, file);
-              await fs.unlink(filePath);
-              console.log(`Deleted: ${file}`);
-            }
-            console.log('Cleared session files');
-          } catch (e) {
-            console.log('No session files to clear or error:', (e as Error).message);
-          }
-        };
 
-        await clearSessionFiles();
 
         const args: string[] = [
           '--disable-blink-features=AutomationControlled',
@@ -215,8 +323,6 @@ export class PageManager {
           '--no-default-browser-check',
           '--disable-session-crashed-bubble',
           '--disable-infobars',
-          '--restore-last-session=false',
-          '--no-session-restore',
         ];
 
         if (allResolvedPaths.length > 0) {
@@ -234,7 +340,7 @@ export class PageManager {
           console.error(`User data directory does not exist: ${this.config.userDataDir}`);
           console.error('Attempting to create user data directory...');
           await fs.mkdir(this.config.userDataDir, { recursive: true });
-          console.log('User data directory created successfully');
+          console.error('User data directory created successfully');
         }
 
         this.edgeContext = await chromium.launchPersistentContext(this.config.userDataDir, {
@@ -248,15 +354,10 @@ export class PageManager {
 
         this.setupContextListeners(this.edgeContext, 'edge');
         
-        const closeOnboardingPage = async () => {
-          await new Promise(resolve => setTimeout(resolve, 2000));
-          for (const page of this.edgeContext!.pages()) {
-            if (page.url().includes('immersivetranslate.com') && page.url().includes('onboarding')) {
-              await page.close().catch(()=>{});
-            }
-          }
-        };
-        closeOnboardingPage();
+        const context = this.edgeContext;
+        context.once('close', () => {
+          if (this.edgeContext === context) this.edgeContext = null;
+        });
       } catch (error) {
         console.error('Failed to initialize Edge browser:', error);
         
@@ -302,71 +403,68 @@ export class PageManager {
         throw new Error(`Failed to initialize Edge browser: ${error instanceof Error ? error.message : String(error)}`);
       }
     })();
-    await this.initEdgePromise;
-  }
-
-  private async initPageEnvironment(id: string, page: Page) {
     try {
-      const environmentId = `console_${id}`;
-      if (!this.consoleEnvironments.has(environmentId)) {
-        const client = await page.context().newCDPSession(page);
-        this.consoleEnvironments.set(environmentId, {
-          page: page,
-          client,
-          history: [],
-          createdAt: Date.now()
-        });
-      }
-    } catch (err) {
-      console.error(`Failed to create console environment for page ${id}:`, err);
+      await this.initEdgePromise;
+    } finally {
+      this.initEdgePromise = null;
     }
   }
 
-  private setupContextListeners(context: BrowserContext, browserType: 'chrome' | 'edge') {
-    const registerPage = (page: Page) => {
-      const url = page.url();
-      if (url.startsWith('chrome-extension://') || url.startsWith('edge-extension://')) return;
-
-      // Check if this page is already registered (by openPage)
-      const alreadyExists = Array.from(this.pages.entries()).find(([_, info]) => info.page === page);
-      if (alreadyExists) {
-        // Page already exists, don't re-register
-        return;
-      }
-
-      // Only register if not already managed by openPage
-      const id = this.generateId();
-      this.pages.set(id, { page, url, openedAt: Date.now(), browserType });
-
-      // Auto-create console environment for the page (lives and dies with the page)
-      this.initPageEnvironment(id, page);
-
-      page.on('close', () => {
-        this.pages.delete(id);
-        // Clean up console environment to prevent memory leak
-        this.consoleEnvironments.delete(`console_${id}`);
-      });
-
-      page.on('framenavigated', (frame) => {
-        if (frame === page.mainFrame()) {
-          const info = this.pages.get(id);
-          if (info) info.url = page.url();
+  private async initPageEnvironment(id: string, page: Page): Promise<ConsoleEnvironment | undefined> {
+    const environmentId = `console_${id}`;
+    const existing = this.consoleEnvironments.get(environmentId);
+    if (existing) return existing;
+    let pending = this.pendingConsoleEnvironments.get(id);
+    if (!pending) {
+      pending = (async () => {
+        try {
+          const client = await page.context().newCDPSession(page);
+          if (page.isClosed() || this.pages.get(id)?.page !== page) {
+            await client.detach().catch(() => {});
+            return;
+          }
+          const env = { page, client, history: [], createdAt: Date.now() };
+          this.consoleEnvironments.set(environmentId, env);
+          return env;
+        } catch (err) {
+          console.error(`Failed to create console environment for page ${id}:`, err);
+        } finally {
+          this.pendingConsoleEnvironments.delete(id);
         }
-      });
-    };
+      })();
+      this.pendingConsoleEnvironments.set(id, pending);
+    }
+    return pending;
+  }
 
-    context.pages().forEach(registerPage);
-
-    context.on('page', (page) => {
-      // Delay registration slightly to avoid conflicts with openPage
-      // This gives openPage time to register the page first
-      setTimeout(() => {
-        registerPage(page);
-        if (browserType === 'edge' && (page.url().includes('onboarding') || page.url().includes('welcome'))) {
-          setTimeout(() => page.close().catch(()=>{}), 500);
-        }
-      }, 50);
+  private registerPage(page: Page, browserType: 'chrome' | 'edge'): string {
+    const existing = this.pageIds.get(page);
+    if (existing) return existing;
+    const id = this.generateId();
+    this.pageIds.set(page, id);
+    this.pages.set(id, { page, url: page.url(), openedAt: Date.now(), browserType });
+    page.on('close', () => {
+      this.pages.delete(id);
+      const key = `console_${id}`;
+      const environment = this.consoleEnvironments.get(key);
+      this.consoleEnvironments.delete(key);
+      void environment?.client.detach().catch(() => {});
     });
+    page.on('framenavigated', frame => {
+      if (frame === page.mainFrame()) {
+        const info = this.pages.get(id);
+        if (info) info.url = page.url();
+      }
+    });
+    return id;
+  }
+
+  private setupContextListeners(context: BrowserContext, browserType: 'chrome' | 'edge') {
+    const register = (page: Page) => {
+      if (!/^(chrome|edge)-extension:/.test(page.url())) this.registerPage(page, browserType);
+    };
+    context.pages().forEach(register);
+    context.on('page', register);
   }
 
 
@@ -403,6 +501,7 @@ export class PageManager {
       note?: string;
     };
     screenshot?: string;
+    screenshotError?: string;
     info?: string;
     browserEngineUsed: 'chrome' | 'edge';
   }> {
@@ -423,7 +522,8 @@ export class PageManager {
     const currentPages = context.pages();
     let page: Page;
 
-    if (currentPages.length === 1 && (currentPages[0].url() === 'about:blank' || currentPages[0].url().includes('edge://newtab'))) {
+    if (currentPages.length === 1 && !this.explicitlyOpened.has(currentPages[0]) &&
+      (currentPages[0].url() === 'about:blank' || currentPages[0].url().startsWith('edge://newtab'))) {
       page = currentPages[0];
     } else {
       try {
@@ -444,16 +544,9 @@ export class PageManager {
       }
     }
 
-    const existingId = Array.from(this.pages.entries()).find(([_, info]) => info.page === page)?.[0];
-    if (existingId) {
-      this.pages.delete(existingId);
-    }
-
-    const id = this.generateId();
+    const id = this.registerPage(page, browser);
+    this.explicitlyOpened.add(page);
     const openedAt = Date.now();
-
-    // Register the page immediately with our ID to prevent listener conflicts
-    this.pages.set(id, { page, url: '', openedAt, browserType: browser });
 
     const consoleLogs: string[] = [];
     const errors: string[] = [];
@@ -482,7 +575,7 @@ export class PageManager {
     let capturedStatusText = '';
 
     page.on('response', async (response) => {
-      if (response.url() === url || response.url().startsWith(new URL(url).origin)) {
+      if (response.request().isNavigationRequest() && response.frame() === page.mainFrame()) {
         capturedStatus = response.status();
         capturedStatusText = response.statusText();
       }
@@ -553,7 +646,7 @@ export class PageManager {
             await new Promise(resolve => setTimeout(resolve, 3000));
             const currentUrl = page.url();
             if (currentUrl !== 'about:blank' && !currentUrl.includes('edge://newtab')) {
-              console.log(`Page loaded despite timeout: ${currentUrl}`);
+              console.error(`Page loaded despite timeout: ${currentUrl}`);
               status = 200;
               statusText = 'OK';
             } else {
@@ -692,6 +785,7 @@ export class PageManager {
     });
 
     let screenshot: string | undefined;
+    let screenshotError: string | undefined;
     if (includeScreenshot) {
       try {
         const screenshotBuffer = await page.screenshot({ 
@@ -700,7 +794,7 @@ export class PageManager {
         });
         screenshot = screenshotBuffer.toString('base64');
       } catch (err) {
-        console.error('Failed to take screenshot:', err);
+        screenshotError = err instanceof Error ? err.message : String(err);
       }
     }
 
@@ -710,29 +804,10 @@ export class PageManager {
     // Auto-create console environment for the page (lives and dies with the page)
     await this.initPageEnvironment(id, page);
 
-    // Update the page URL in our registered entry FIRST, before checking for duplicates
+    // Keep the final URL after redirects.
     const pageInfo = this.pages.get(id);
     if (pageInfo) {
       pageInfo.url = finalUrl;
-    }
-
-    // Now check for duplicate URLs (including the current page we just added)
-    // Use normalized URLs for comparison to handle trailing slashes and other variations
-    const normalizedFinalUrl = this.normalizeUrl(finalUrl);
-    const existingSameUrlCount = Array.from(this.pages.entries()).filter(([pageId, p]) =>
-      this.normalizeUrl(p.url) === normalizedFinalUrl
-    ).length;
-
-    let finalError = error;
-    let errorCode: string | undefined;
-    if (existingSameUrlCount >= 2) {
-      finalError = `Duplicate URL detected: You have opened >= ${existingSameUrlCount} pages with the same URL. Please use refresh_page instead or close redundant pages.`;
-      errorCode = 'DUPLICATE_URL';
-    }
-
-    let finalInfo = undefined;
-    if (this.pages.size >= 5) {
-      finalInfo = "除非你必要的需要所有的页面，否则请关闭不必要的页面";
     }
 
     return {
@@ -746,8 +821,7 @@ export class PageManager {
       errors,
       loadTime,
       openedAt,
-      error: finalError,
-      errorCode,
+      error,
       performance: performanceMetrics,
       metadata: {
         viewport,
@@ -763,7 +837,7 @@ export class PageManager {
         note: isLocalDevServer ? `This is a local development server serving a web page${detectedFrameworks.length > 0 ? `. Detected frameworks: ${detectedFrameworks.join(', ')}` : ''}. The page is accessible via browser and can be interacted with normally.` : undefined
       },
       screenshot,
-      info: finalInfo,
+      screenshotError,
       browserEngineUsed: browser
     };
   }
@@ -833,6 +907,7 @@ export class PageManager {
     reloadedAt: number;
     error?: string;
     screenshot?: string;
+    screenshotError?: string;
   }> {
     const pageInfo = this.pages.get(pageId);
     if (!pageInfo) {
@@ -894,7 +969,7 @@ export class PageManager {
         error.includes('frame was detached') ||
         error.includes('Target closed')
       )) {
-        console.log(`Page reload encountered common error: ${error}. Attempting to recover...`);
+        console.error(`Page reload encountered common error: ${error}. Attempting to recover...`);
         
         // Wait a moment for the page to stabilize
         await new Promise(resolve => setTimeout(resolve, 500));
@@ -905,7 +980,7 @@ export class PageManager {
           const currentTitle = await pageInfo.page.title();
           
           if (currentUrl && currentUrl !== 'about:blank' && !currentUrl.includes('chrome://')) {
-            console.log(`Page recovered successfully after reload error. URL: ${currentUrl}`);
+            console.error(`Page recovered successfully after reload error. URL: ${currentUrl}`);
             
             // Update pageInfo with current state
             pageInfo.url = currentUrl;
@@ -924,16 +999,16 @@ export class PageManager {
                 error = undefined;
                 status = 200;
                 statusText = 'OK';
-                console.log('Page is functional, marking reload as successful');
+                console.error('Page is functional, marking reload as successful');
               }
             } catch (evalErr) {
               // Cannot evaluate page state, keep the original error
-              console.log('Could not evaluate page state:', evalErr);
+              console.error('Could not evaluate page state:', evalErr);
             }
           }
         } catch (recoverErr) {
           // Page is not accessible, keep the original error
-          console.log('Failed to recover page state:', recoverErr);
+          console.error('Failed to recover page state:', recoverErr);
         }
       }
     }
@@ -941,7 +1016,7 @@ export class PageManager {
     // Wait for execution context to be ready after reload
     // This prevents "Execution context was destroyed" errors when execute_js is called immediately after reload
     try {
-      await pageInfo.page.waitForFunction(() => typeof window !== 'undefined', { timeout: 5000 });
+      await pageInfo.page.waitForFunction(() => typeof window !== 'undefined', undefined, { timeout: 5000 });
     } catch (err) {
       console.error('Failed to wait for execution context:', err);
     }
@@ -952,6 +1027,7 @@ export class PageManager {
     let finalUrl = pageInfo.page.url();
     let title = '';
     let screenshot: string | undefined;
+    let screenshotError: string | undefined;
 
     try {
       title = await pageInfo.page.title();
@@ -967,7 +1043,7 @@ export class PageManager {
         });
         screenshot = screenshotBuffer.toString('base64');
       } catch (err) {
-        console.error('Failed to take screenshot:', err);
+        screenshotError = err instanceof Error ? err.message : String(err);
       }
     }
 
@@ -982,6 +1058,7 @@ export class PageManager {
       loadTime,
       reloadedAt,
       error,
+      screenshotError,
       screenshot
     };
   }
@@ -1050,276 +1127,63 @@ export class PageManager {
     pageId: string,
     code: string
   ): Promise<ConsoleExecuteResult> {
-    const environmentId = `console_${pageId}`;
-
-    const consoleEnv = this.consoleEnvironments.get(environmentId);
-    if (!consoleEnv) {
-      return { success: false, error: `Console environment not found for page ${pageId}`, executionTime: 0 };
-    }
-
     const pageInfo = this.pages.get(pageId);
-    if (!pageInfo) {
+    if (!pageInfo || pageInfo.page.isClosed()) {
       return { success: false, error: `Page with id ${pageId} not found`, executionTime: 0 };
     }
+    const consoleEnv = await this.initPageEnvironment(pageId, pageInfo.page);
+    if (!consoleEnv) {
+      return { success: false, error: `Console environment not available for page ${pageId}`, executionTime: 0 };
+    }
+
     const startTime = Date.now();
-    let result: any;
+    const objectGroup = this.generateId();
+    let result: unknown;
     let error: string | undefined;
     let success = false;
 
     try {
-      // Step 1: First, get the object type without serialization
-      const typeCheckResponse = await consoleEnv.client.send('Runtime.evaluate', {
+      const response = await consoleEnv.client.send('Runtime.evaluate', {
         expression: code,
         includeCommandLineAPI: true,
-        returnByValue: false,
         awaitPromise: true,
-        replMode: true  // 修改为true，支持完整的JavaScript语法
+        replMode: true,
+        objectGroup
       });
-
-      // 如果返回的是对象引用，需要获取其类型和值
-      let typeInfo = 'object';
-      if (!typeCheckResponse.exceptionDetails && typeCheckResponse.result) {
-        // 对于基本类型，直接获取值
-        if (typeCheckResponse.result.type !== 'object' && typeCheckResponse.result.type !== 'function') {
-          const valueResponse = await consoleEnv.client.send('Runtime.evaluate', {
-            expression: code,
-            includeCommandLineAPI: true,
-            returnByValue: true,
-            awaitPromise: true,
-            replMode: true
-          });
-          if (!valueResponse.exceptionDetails) {
-            typeInfo = typeof valueResponse.result.value !== 'object' || valueResponse.result.value === null
-              ? typeof valueResponse.result.value
-              : Object.prototype.toString.call(valueResponse.result.value);
-          }
-        } else {
-          // 对于对象类型，获取其类型信息
-          typeInfo = Object.prototype.toString.call(typeCheckResponse.result.subtype || typeCheckResponse.result.type);
-          if (typeInfo === '[object Undefined]') {
-            // 如果无法获取类型信息，使用备用方法
-            const typeExpression = `typeof ${code} !== 'object' || ${code} === null ? typeof ${code} : (Object.prototype.toString.call(${code}))`;
-            const backupTypeResponse = await consoleEnv.client.send('Runtime.evaluate', {
-              expression: typeExpression,
-              includeCommandLineAPI: true,
-              returnByValue: true,
-              awaitPromise: true,
-              replMode: true
-            });
-            if (!backupTypeResponse.exceptionDetails) {
-              typeInfo = backupTypeResponse.result.value;
-            }
-          }
-        }
-      }
-
-      // Step 2: Handle special object types (Map, Set, Date, etc.)
-      if (typeInfo === '[object Map]') {
-        const mapResponse = await consoleEnv.client.send('Runtime.evaluate', {
-          expression: `(() => { const m = ${code}; return { __type: 'Map', size: m.size, entries: Array.from(m.entries()).slice(0, 10) }; })()`,
-          includeCommandLineAPI: true,
-          returnByValue: true,
-          awaitPromise: true,
-          replMode: false
-        });
-
-        if (!mapResponse.exceptionDetails) {
-          success = true;
-          result = mapResponse.result.value;
-        } else {
-          throw new Error(mapResponse.exceptionDetails.exception?.description || mapResponse.exceptionDetails.text);
-        }
-      } else if (typeInfo === '[object Set]') {
-        const setResponse = await consoleEnv.client.send('Runtime.evaluate', {
-          expression: `(() => { const s = ${code}; return { __type: 'Set', size: s.size, entries: Array.from(s.values()).slice(0, 10) }; })()`,
-          includeCommandLineAPI: true,
-          returnByValue: true,
-          awaitPromise: true,
-          replMode: false
-        });
-
-        if (!setResponse.exceptionDetails) {
-          success = true;
-          result = setResponse.result.value;
-        } else {
-          throw new Error(setResponse.exceptionDetails.exception?.description || setResponse.exceptionDetails.text);
-        }
-      } else if (typeInfo === '[object Date]') {
-        const dateResponse = await consoleEnv.client.send('Runtime.evaluate', {
-          expression: `(() => { const d = ${code}; return { __type: 'Date', isoString: d.toISOString(), timestamp: d.getTime() }; })()`,
-          includeCommandLineAPI: true,
-          returnByValue: true,
-          awaitPromise: true,
-          replMode: false
-        });
-
-        if (!dateResponse.exceptionDetails) {
-          success = true;
-          result = dateResponse.result.value;
-        } else {
-          throw new Error(dateResponse.exceptionDetails.exception?.description || dateResponse.exceptionDetails.text);
-        }
-      } else if (typeof typeInfo === 'string' && typeInfo.startsWith('[object') && typeInfo !== '[object Object]') {
-        // Handle other special objects (RegExp, Error, Function, DOM elements, etc.) - exclude plain objects
-        const specialResponse = await consoleEnv.client.send('Runtime.evaluate', {
-          expression: `(() => { const obj = ${code}; if (obj instanceof RegExp) return { __type: 'RegExp', source: obj.source, flags: obj.flags }; else if (obj instanceof Error) return { __type: 'Error', name: obj.name, message: obj.message }; else if (typeof obj === 'function') return { __type: 'Function', signature: obj.toString() }; else if (obj && typeof obj === 'object' && obj.constructor && obj.constructor.name && obj.constructor.name.includes('Element')) { return { __type: 'DOMElement', tagName: obj.tagName, id: obj.id, className: obj.className, childElementCount: obj.childElementCount }; } else return { __type: 'Object', constructor: obj.constructor ? obj.constructor.name : 'Object' }; })()`,
-          includeCommandLineAPI: true,
-          returnByValue: true,
-          awaitPromise: true,
-          replMode: true
-        });
-
-        if (!specialResponse.exceptionDetails) {
-          success = true;
-          result = specialResponse.result.value;
-        } else {
-          throw new Error(specialResponse.exceptionDetails.exception?.description || specialResponse.exceptionDetails.text);
-        }
+      const remote = response.result;
+      if (response.exceptionDetails) {
+        error = response.exceptionDetails.exception?.description || response.exceptionDetails.text;
       } else {
-        // Step 3: For regular objects and primitives, try returnByValue with size limits
-        const response = await consoleEnv.client.send('Runtime.evaluate', {
-          expression: `(() => { const r = ${code}; if (typeof r === 'object' && r !== null && !Array.isArray(r)) { const keys = Object.keys(r); if (keys.length > ${this.MAX_OBJECT_PROPERTIES}) { const limited = {}; keys.slice(0, ${this.MAX_OBJECT_PROPERTIES}).forEach(k => limited[k] = r[k]); return limited; } } return r; })()`,
-          includeCommandLineAPI: true,
-          returnByValue: true,
-          awaitPromise: true,
-          replMode: true  // 修改为true以支持完整语法
-        });
-
-        if (response.exceptionDetails) {
-          throw new Error(response.exceptionDetails.exception?.description || response.exceptionDetails.text);
-        }
-
-        success = true;
-        result = response.result.value;
-
-        // Apply array length limit if result is an array
-        if (Array.isArray(result) && result.length > this.MAX_ARRAY_LENGTH) {
-          result = result.slice(0, this.MAX_ARRAY_LENGTH);
-        }
-
-        // Apply string length limit if result is a string
-        if (typeof result === 'string' && result.length > this.MAX_STRING_LENGTH) {
-          result = result.substring(0, this.MAX_STRING_LENGTH) + '... [truncated]';
-        }
-
-        // 对于数组类型，添加info字段提供访问提示
-        if (Array.isArray(result)) {
-          // 确保result有info字段
-          if (typeof (result as any).info === 'undefined') {
-            (result as any).info = `这是一个包含${result.length}个元素的数组，请使用 result[0] 等方式访问具体元素`;
+        if (remote.objectId && remote.type === 'object') {
+          const serialized = await consoleEnv.client.send('Runtime.callFunctionOn', {
+            objectId: remote.objectId,
+            functionDeclaration: SERIALIZE_CONSOLE_RESULT,
+            returnByValue: true,
+            objectGroup
+          });
+          if (serialized.exceptionDetails) {
+            result = { __type: remote.className || remote.type, description: remote.description };
+          } else {
+            result = serialized.result.value;
+          }
+        } else if (remote.type === 'function' || remote.type === 'symbol') {
+          result = { __type: remote.type, description: remote.description };
+        } else {
+          result = remote.unserializableValue ?? remote.value;
+          if (typeof result === 'string' && result.length > 10000) {
+            result = result.slice(0, 10000) + '… [truncated]';
           }
         }
+        success = true;
       }
     } catch (err) {
-      const errorMessage = err instanceof Error ? err.message : String(err);
-      
-      // Handle circular reference errors specifically
-      if (errorMessage.includes('circular reference') || 
-          errorMessage.includes('circular') || 
-          errorMessage.includes('Object graph is too complex') || 
-          errorMessage.includes('Object reference chain is too long') ||
-          errorMessage.includes('Object reference chain') ||
-          errorMessage.includes('too long') ||
-          errorMessage.includes('Object contains circular references')) {
-        // Try to get the object description without returning by value
-        try {
-          const descriptionResponse = await consoleEnv.client.send('Runtime.evaluate', {
-            expression: `(() => { try { return ${code} } catch(e) { return e.message; } })()`,
-            includeCommandLineAPI: true,
-            returnByValue: false,
-            awaitPromise: true,
-            replMode: false
-          });
-          
-          if (!descriptionResponse.exceptionDetails) {
-            success = true;
-            // For circular references, return a placeholder object
-            result = { 
-              __circular__: true, 
-              message: 'Object contains circular references and cannot be fully serialized',
-              type: descriptionResponse.result?.type || 'object'
-            };
-          } else {
-            // Even if we get an exception, we know this is a circular reference
-            // So we still treat it as success with a friendly message
-            success = true;
-            result = { 
-              __circular__: true, 
-              message: 'Object contains circular references and cannot be fully serialized',
-              type: 'object'
-            };
-          }
-        } catch (circularErr) {
-          // If even the fallback fails, we still treat it as success with a friendly message
-          success = true;
-          result = { 
-            __circular__: true, 
-            message: 'Object contains circular references and cannot be fully serialized',
-            type: 'object'
-          };
-        }
-      } else if (errorMessage.includes('Object couldn\'t be returned by value')) {
-        // Handle special case where returnByValue fails for Symbol and other special types
-        try {
-          const descriptionResponse = await consoleEnv.client.send('Runtime.evaluate', {
-            expression: code,
-            includeCommandLineAPI: true,
-            returnByValue: false,
-            awaitPromise: true,
-            replMode: false
-          });
-
-          if (!descriptionResponse.exceptionDetails && descriptionResponse.result) {
-            success = true;
-            // Extract description from the result object
-            if (descriptionResponse.result.type === 'symbol') {
-              result = `Symbol(${descriptionResponse.result.description || ''})`;
-            } else if (descriptionResponse.result.description) {
-              result = descriptionResponse.result.description;
-            } else {
-              result = `[${descriptionResponse.result.type}]`;
-            }
-          } else {
-            success = false;
-            error = `Cannot return Symbol or special object by value. Try wrapping your expression in parentheses or using String(expression).`;
-          }
-        } catch (descErr) {
-          // If that also fails, try a simpler approach using String()
-          try {
-            const stringResponse = await consoleEnv.client.send('Runtime.evaluate', {
-              expression: `String(${code})`,
-              includeCommandLineAPI: true,
-              returnByValue: true,
-              awaitPromise: true,
-              replMode: false
-            });
-
-            if (!stringResponse.exceptionDetails && stringResponse.result) {
-              success = true;
-              result = stringResponse.result.value;
-            } else {
-              success = false;
-              error = `Cannot return Symbol or special object by value. Try wrapping your expression in parentheses or using String(expression).`;
-            }
-          } catch (stringErr) {
-            success = false;
-            error = `Cannot return Symbol or special object by value. Try wrapping your expression in parentheses or using String(expression).`;
-          }
-        }
-      } else {
-        success = false;
-        error = errorMessage;
-      }
+      error = err instanceof Error ? err.message : String(err);
+    } finally {
+      await consoleEnv.client.send('Runtime.releaseObjectGroup', { objectGroup }).catch(() => {});
     }
 
     const executionTime = Date.now() - startTime;
-    let preview = success ? this.generatePreview(result) : undefined;
-    
-    // Handle circular reference preview
-    if (success && result && typeof result === 'object' && result.__circular__) {
-      const circularPreview = `<Circular Reference> - ${result.message}`;
-      preview = circularPreview;
-    }
+    const preview = success ? this.generatePreview(result) : undefined;
 
     consoleEnv.history.push({ code, result, preview, timestamp: Date.now(), executionTime, success, error });
     if (consoleEnv.history.length > 100) {
@@ -1332,18 +1196,51 @@ export class PageManager {
   }
 
   async getConsoleHistory(pageId: string): Promise<{ success: boolean; history?: Array<any>; error?: string; }> {
-    const consoleEnv = this.consoleEnvironments.get(`console_${pageId}`);
+    const page = this.pages.get(pageId)?.page;
+    const consoleEnv = page && !page.isClosed() ? await this.initPageEnvironment(pageId, page) : undefined;
     if (!consoleEnv) {
       return { success: false, error: `Console environment not found for page ${pageId}`, history:[] };
     }
     return { success: true, history: consoleEnv.history };
   }
 
-  async inspectElement(pageId: string, selector: string, stylesToGet?: string[], format: 'json' | 'markdown' = 'json', detailed: boolean = false, options: { includeScreenshot?: boolean; screenshotScale?: number } = {}): Promise<any> {
+  private async elementScreenshot(element: Locator, scale: number) {
+    try {
+      if (!await element.isVisible()) return { screenshotError: 'The element is not visible' };
+      let buffer = await element.screenshot({ type: 'png' });
+      if (scale < 1) {
+        const metadata = await sharp(buffer).metadata();
+        const width = Math.max(1, Math.floor(metadata.width! * scale));
+        const height = Math.max(1, Math.floor(metadata.height! * scale));
+        buffer = await sharp(buffer).resize(width, height).toBuffer();
+      }
+      return { screenshot: buffer.toString('base64') };
+    } catch (err) {
+      return { screenshotError: err instanceof Error ? err.message : String(err) };
+    }
+  }
+
+  async inspectElement(
+    pageId: string, selector: string, stylesToGet?: string[],
+    format: 'json' | 'markdown' | 'text' = 'json', detailed = false, options: InspectOptions = {}
+  ): Promise<any> {
     const pageInfo = this.pages.get(pageId);
     if (!pageInfo) return { success: false, error: `Page with id ${pageId} not found` };
 
     const { includeScreenshot = false, screenshotScale = 1 } = options;
+    const { cursor, maxChars = 12000 } = options;
+    if (format !== 'text' && (cursor !== undefined || options.maxChars !== undefined || options.includeLinks === true)) {
+      return { success: false, error: '读取正文、链接和续读请指定 format="text"。' };
+    }
+    if (!Number.isInteger(maxChars) || maxChars < 1 || maxChars > 30000) {
+      return { success: false, error: 'maxChars 必须是 1 到 30000 之间的整数。' };
+    }
+    if (cursor !== undefined && (typeof cursor !== 'string' || !/^[a-f0-9]{24}\.[01]\.\d{1,10}\.\d{1,10}$/.test(cursor))) {
+      return { success: false, error: 'cursor 格式无效，请使用上次返回的 nextCursor。' };
+    }
+    if (includeScreenshot && (!Number.isFinite(screenshotScale) || screenshotScale <= 0 || screenshotScale > 1)) {
+      return { success: false, error: 'screenshotScale must be greater than 0 and at most 1' };
+    }
 
     try {
       // Ensure execution context is ready before inspecting elements
@@ -1354,6 +1251,34 @@ export class PageManager {
       const count = await element.count();
       if (count === 0) {
         return { success: false, error: `Element matching selector "${selector}" not found in DOM.` };
+      }
+
+      if (format === 'text') {
+        const includeLinks = options.includeLinks ?? (cursor?.split('.')[1] === '1');
+        const content = await element.evaluate((root, collectLinks) => {
+          const links: { text: string; href: string }[] = [];
+          const url = root.ownerDocument.URL;
+          // innerText falls back to textContent for a non-rendered root.
+          for (let node: Element | null = root; node; node = node.parentElement) {
+            const style = getComputedStyle(node);
+            if (style.display === 'none' || style.contentVisibility === 'hidden' || style.opacity === '0') {
+              return { url, text: '', links };
+            }
+          }
+          if (collectLinks) {
+            const anchors = Array.from(root.querySelectorAll<HTMLAnchorElement>('a[href]'));
+            if (root instanceof HTMLAnchorElement && root.hasAttribute('href')) anchors.unshift(root);
+            for (const anchor of anchors) {
+              if (!anchor.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })) continue;
+              if (!['http:', 'https:', 'file:'].includes(anchor.protocol)) continue;
+              links.push({ text: anchor.innerText.trim() || anchor.getAttribute('aria-label') || '', href: anchor.href });
+            }
+          }
+          return { url, text: root instanceof HTMLElement ? root.innerText : root.textContent ?? '', links };
+        }, includeLinks);
+        const result = readTextPage(pageId, selector, content.url, content.text, content.links, includeLinks, maxChars, cursor);
+        if (!includeScreenshot || !result.success) return result;
+        return { ...result, ...await this.elementScreenshot(element, screenshotScale) };
       }
 
       // Improved visibility detection using custom logic
@@ -1382,67 +1307,27 @@ export class PageManager {
       });
 
       const boundingBox = await element.boundingBox();
-      const html = await element.evaluate(el => el.outerHTML);
-
-      const computedStyles = await element.evaluate((el, requestedStyles) => {
-        const computed = window.getComputedStyle(el);
-        const result: Record<string, string> = {};
-        
-        const defaultBoxModelStyles =[ 
-          'display', 'position', 'box-sizing', 'visibility', 'opacity', 'z-index', 
-          'width', 'height', 'min-width', 'min-height', 'max-width', 'max-height', 
-          'margin-top', 'margin-right', 'margin-bottom', 'margin-left', 
-          'padding-top', 'padding-right', 'padding-bottom', 'padding-left', 
-          'border-top-width', 'border-right-width', 'border-bottom-width', 'border-left-width', 
-          'border-style', 'border-color', 
-          'top', 'right', 'bottom', 'left', 
-          'color', 'background-color', 'font-size', 'line-height' 
-        ];
-
-        const stylesToQuery = (requestedStyles && requestedStyles.length > 0) ? requestedStyles : defaultBoxModelStyles;
-        
-        stylesToQuery.forEach(s => { 
-          result[s] = computed.getPropertyValue(s); 
-        });
-        return result;
-      }, stylesToGet);
-
-      // Take screenshot of the selected element if requested
-      let screenshot: string | undefined;
-      if (includeScreenshot && isVisible) {
-        try {
-          let screenshotBuffer = await element.screenshot({ 
-            type: 'png'
-          });
-
-          // Apply scaling if needed (scale < 1 to reduce resolution)
-          if (screenshotScale < 1) {
-            const metadata = await sharp(screenshotBuffer).metadata();
-            const newWidth = Math.floor(metadata.width! * screenshotScale);
-            const newHeight = Math.floor(metadata.height! * screenshotScale);
-            screenshotBuffer = await sharp(screenshotBuffer)
-              .resize(newWidth, newHeight)
-              .toBuffer();
-          }
-
-          screenshot = screenshotBuffer.toString('base64');
-        } catch (err) {
-          console.error('Failed to take screenshot:', err);
-        }
-      }
+      const { screenshot, screenshotError } = !includeScreenshot ? {}
+        : isVisible ? await this.elementScreenshot(element, screenshotScale)
+        : { screenshotError: 'The element is not visible' };
 
       // If markdown format is requested, convert the HTML to structured markdown
       if (format === 'markdown') {
         const markdown = await element.evaluate((el, detailed) => {
-          const html = el.outerHTML;
-
-          const allElements = Array.from(document.querySelectorAll('*'));
+          const doc = el.ownerDocument;
+          const key = Symbol.for('browser-debugger.inspect.ids.v1');
+          const state = (doc as any)[key] ??= {
+            prefix: 'a-' + Math.random().toString(36).slice(2) + '-',
+            next: 1,
+            ids: new WeakMap<Element, string>()
+          };
+          const allElements = [el, ...Array.from(el.querySelectorAll('*'))];
           const filteredMap = new Map<Element, { 
             tag: string; id: string; type: string; text: string; 
             placeholder: string; selector: string; isInteractive: boolean; 
             svg: string; path: string; iconName: string; extractedType: string;
           }>();
-          let aiIdCounter = 1;
+
 
           allElements.forEach(elItem => {
             const tagName = elItem.tagName.toLowerCase();
@@ -1461,7 +1346,6 @@ export class PageManager {
             const isStructural  = ['div','section','article','header','footer','nav','aside','main','form','span'].includes(tagName);
             const isContent     = ['h1','h2','h3','h4','h5','h6','p'].includes(tagName);
 
-            if (!isNativeInteractive && !isStructural && !isContent) return;
 
             const text = Array.from(elItem.childNodes) 
               .filter(n => n.nodeType === Node.TEXT_NODE) 
@@ -1477,14 +1361,15 @@ export class PageManager {
             const hasInteractiveRole = ['button','link','menuitem','tab','checkbox','radio'].includes(elItem.getAttribute('role') || '');
             const hasTabindex = elItem.hasAttribute('tabindex') && elItem.getAttribute('tabindex') !== '-1';
             
-            const className = elItem.className || '';
+            const className = elItem.getAttribute('class') || '';
             const hasInteractiveClass = /btn|button|click|action|interactive|menu|nav|tab|icon/i.test(className);
             const hasDataIcon = elItem.hasAttribute('data-icon');
-            const hasDataProps = Array.from(elItem.attributes).some(attr => attr.name.startsWith('data-'));
+
             
             const hasEvents = hasInlineEvents || hasPointerCursor || hasInteractiveRole || hasTabindex || hasInteractiveClass || hasDataIcon;
             
             const isInteractive = isNativeInteractive || hasEvents;
+            if (!isInteractive && !isStructural && !isContent) return;
 
             let extractedType = '';
             if (tagName === 'span' && isInteractive) {
@@ -1496,15 +1381,19 @@ export class PageManager {
             if (isStructural && !text && !hasEvents) return;
 
             const svgElement = elItem.querySelector('svg');
-            const svg = svgElement ? svgElement.outerHTML : '';
+            const svg = svgElement ? 'svg' : '';
             const pathElement = svgElement?.querySelector('path');
-            const path = pathElement ? pathElement.outerHTML : '';
+            const path = detailed && pathElement ? pathElement.outerHTML : '';
 
             const iconName = elItem.querySelector('svg')?.getAttribute('data-icon') || 
                              elItem.getAttribute('data-icon') || '';
 
-            const uniqueAiId = `a${aiIdCounter++}`;
-            elItem.setAttribute('aid', uniqueAiId);
+            let uniqueAiId = state.ids.get(elItem);
+            if (!uniqueAiId) {
+              uniqueAiId = state.prefix + state.next++;
+              state.ids.set(elItem, uniqueAiId);
+            }
+            if (elItem.getAttribute('aid') !== uniqueAiId) elItem.setAttribute('aid', uniqueAiId);
 
             filteredMap.set(elItem, { 
               tag:         tagName, 
@@ -1623,40 +1512,17 @@ export class PageManager {
             }
           }
 
-          let structureMarkdown: string;
-          
-          if (!detailed) {
-            const compactParts: string[] = [];
-            for (const child of Array.from(document.body.children)) {
-              if (hasFiltered(child)) {
-                const result = renderCompact(child);
-                if (result) compactParts.push(result);
-              }
-            }
-            structureMarkdown = compactParts.join('\n');
-          } else {
-            for (const child of Array.from(document.body.children)) {
-              if (hasFiltered(child)) render(child, 0, true);
-            }
-            structureMarkdown = lines.join('\n');
-          }
-
-          const fullMarkdown = 
-            `## 页面结构\n\n${structureMarkdown}\n\n` + 
-            `### 完整HTML\n\`\`\`html\n${html}\n\`\`\`\n`;
-
-          return { fullMarkdown, shortMarkdown: structureMarkdown };
+          if (!hasFiltered(el)) return '';
+          if (!detailed) return renderCompact(el);
+          render(el, 0, true);
+          return lines.join('\n');
         }, detailed);
 
-        const rootDir = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
-        const markdownFilePath = path.join(rootDir, 'page_structure.md');
-        await fs.writeFile(markdownFilePath, markdown.fullMarkdown, 'utf-8');
-
-        return { 
-          success: true, 
+        return {
+          success: true,
           format: 'markdown',
-          markdown: markdown.shortMarkdown,
-          markdownFilePath,
+          markdown,
+          screenshotError,
           selector, 
           isVisible,
           boundingBox: boundingBox || 'Element is not rendered or has no layout box (e.g. display: none)',
@@ -1664,14 +1530,42 @@ export class PageManager {
         };
       }
 
+      const htmlPreview = await element.evaluate(el => {
+        const html = el.outerHTML;
+        return html.length > 800 ? html.slice(0, 800) + '… [truncated]' : html;
+      });
+      const computedStyles = await element.evaluate((el, requestedStyles) => {
+        const computed = window.getComputedStyle(el);
+        const result: Record<string, string> = {};
+
+        const defaultBoxModelStyles =[
+          'display', 'position', 'box-sizing', 'visibility', 'opacity', 'z-index',
+          'width', 'height', 'min-width', 'min-height', 'max-width', 'max-height',
+          'margin-top', 'margin-right', 'margin-bottom', 'margin-left',
+          'padding-top', 'padding-right', 'padding-bottom', 'padding-left',
+          'border-top-width', 'border-right-width', 'border-bottom-width', 'border-left-width',
+          'border-style', 'border-color',
+          'top', 'right', 'bottom', 'left',
+          'color', 'background-color', 'font-size', 'line-height'
+        ];
+
+        const stylesToQuery = (requestedStyles && requestedStyles.length > 0) ? requestedStyles : defaultBoxModelStyles;
+
+        stylesToQuery.forEach(s => {
+          result[s] = computed.getPropertyValue(s);
+        });
+        return result;
+      }, stylesToGet);
+
       return { 
-        success: true, 
+        success: true,
+        screenshotError,
         format: 'json',
         selector, 
         isVisible, 
         boundingBox: boundingBox || 'Element is not rendered or has no layout box (e.g. display: none)', 
         computedStyles, 
-        htmlPreview: html.length > 800 ? html.substring(0, 800) + '...\n<!-- truncated -->' : html,
+        htmlPreview,
         screenshot
       };
     } catch (err) { 
@@ -1679,158 +1573,99 @@ export class PageManager {
     }
   }
 
-  async simulateAction(pageId: string, selector: string, action: string, value?: string, options?: {
+  async simulateAction(pageId: string, selector: string | undefined, action: string, value?: string, options?: {
     x?: number;
     y?: number;
     targetSelector?: string;
     steps?: number;
     nonlinear?: boolean;
-    timeout?: number;  // 添加自定义超时时间参数
-  }): Promise<any> {
-    const pageInfo = this.pages.get(pageId);
-    if (!pageInfo) return { success: false, error: `Page with id ${pageId} not found` };
+    timeout?: number;
+    waitForSelector?: string;
+  }): Promise<{ success: boolean; message?: string; error?: string; actionPerformed?: boolean }> {
+    const page = this.pages.get(pageId)?.page;
+    if (!page || page.isClosed()) return { success: false, error: `Page with id ${pageId} not found` };
 
-    const { x, y, targetSelector, steps = 10, nonlinear = false, timeout = 5000 } = options || {};
+    const { x, y, targetSelector, steps = 10, nonlinear = false, timeout = 5000, waitForSelector } = options || {};
+    if (!Number.isInteger(timeout) || timeout < 1 || timeout > 60000) {
+      return { success: false, error: 'timeout must be an integer between 1 and 60000 milliseconds' };
+    }
+    if (!Number.isInteger(steps) || steps < 1 || steps > 100) {
+      return { success: false, error: 'steps must be an integer between 1 and 100' };
+    }
+    const deadline = Date.now() + timeout;
+    const remaining = () => Math.max(1, deadline - Date.now());
+    const locate = (target: string) => {
+      const locator = page.locator(target);
+      return /^\[aid=["']a-/.test(target) ? locator : locator.first();
+    };
 
     try {
-      // Ensure execution context is ready before performing actions
-      await this.ensureExecutionContextReady(pageInfo.page);
-      
-      switch (action) {
-        case 'click':
-          if (!selector) return { success: false, error: 'click action requires a selector parameter' };
-          const clickElement = pageInfo.page.locator(selector).first();
-          const clickCount = await clickElement.count();
-          if (clickCount === 0) return { success: false, error: `Element matching selector "${selector}" not found in DOM.` };
-          
-          // Check if element has a valid bounding box
-          const boundingBox = await clickElement.boundingBox();
-          const hasValidBoundingBox = boundingBox && boundingBox.width > 0 && boundingBox.height > 0;
-          
-          if (hasValidBoundingBox) {
-            // Element has valid bounding box, use normal click with force
-            await clickElement.evaluate(el => {
-              el.style.visibility = 'visible';
-              el.style.opacity = '1';
-              el.style.display = el.style.display === 'none' ? '' : el.style.display;
-            });
-            await clickElement.click({ timeout, force: true });
-          } else {
-            // Element has no valid bounding box (width or height is 0), use JavaScript to trigger click
-            await clickElement.evaluate(el => {
-              el.style.visibility = 'visible';
-              el.style.opacity = '1';
-              el.style.display = el.style.display === 'none' ? '' : el.style.display;
-              
-              // Trigger click event using JavaScript
-              const event = new MouseEvent('click', {
-                view: window,
-                bubbles: true,
-                cancelable: true
-              });
-              el.dispatchEvent(event);
-            });
+      if (action === 'click' || action === 'hover' || action === 'fill' || action === 'focus') {
+        if (!selector) return { success: false, error: `${action} requires a selector` };
+        const element = locate(selector);
+        if (action === 'click') await element.click({ timeout: remaining() });
+        if (action === 'hover') await element.hover({ timeout: remaining() });
+        if (action === 'fill') await element.fill(value ?? '', { timeout: remaining() });
+        if (action === 'focus') {
+          await element.focus({ timeout: remaining() });
+          if (!(await element.evaluate(el => el.matches(':focus'), undefined, { timeout: remaining() }))) {
+            return { success: false, error: 'The matched element did not receive focus' };
           }
-          return { success: true, message: `Successfully clicked element matching selector "${selector}"` };
-
-        case 'hover':
-          if (!selector) return { success: false, error: 'hover action requires a selector parameter' };
-          const hoverElement = pageInfo.page.locator(selector).first();
-          const hoverCount = await hoverElement.count();
-          if (hoverCount === 0) return { success: false, error: `Element matching selector "${selector}" not found in DOM.` };
-          await hoverElement.hover({ timeout });
-          return { success: true, message: `Successfully hovered over element matching selector "${selector}"` };
-
-        case 'fill':
-          if (!selector) return { success: false, error: 'fill action requires a selector parameter' };
-          const fillElement = pageInfo.page.locator(selector).first();
-          const fillCount = await fillElement.count();
-          if (fillCount === 0) return { success: false, error: `Element matching selector "${selector}" not found in DOM.` };
-          // Force element to be visible before filling
-          await fillElement.evaluate(el => {
-            el.style.visibility = 'visible';
-            el.style.opacity = '1';
-            el.style.display = el.style.display === 'none' ? '' : el.style.display;
-          });
-          await fillElement.fill(value || '', { timeout, force: true });
-          return { success: true, message: `Successfully filled element matching selector "${selector}" with value "${value}"` };
-
-        case 'focus':
-          if (!selector) return { success: false, error: 'focus action requires a selector parameter' };
-          const focusElement = pageInfo.page.locator(selector).first();
-          const focusCount = await focusElement.count();
-          if (focusCount === 0) return { success: false, error: `Element matching selector "${selector}" not found in DOM.` };
-          await focusElement.focus({ timeout });
-          return { success: true, message: `Successfully focused on element matching selector "${selector}"` };
-
-        case 'pressDown':
-          if (selector) {
-            const element = pageInfo.page.locator(selector).first();
-            const count = await element.count();
-            if (count === 0) return { success: false, error: `Element matching selector "${selector}" not found in DOM.` };
-            const position = await element.boundingBox();
-            if (position) {
-              const centerX = position.x + position.width / 2;
-              const centerY = position.y + position.height / 2;
-              await pageInfo.page.mouse.move(centerX, centerY);
-              this.currentMousePos = { x: centerX, y: centerY };
+        }
+      } else if (action === 'pressDown' || action === 'moveTo' || action === 'release') {
+        const target = action === 'moveTo' ? targetSelector ?? selector : selector;
+        if (target || x !== undefined || y !== undefined) {
+          let point: { x: number; y: number };
+          if (target) {
+            const element = locate(target);
+            await element.scrollIntoViewIfNeeded({ timeout: remaining() });
+            const box = await element.boundingBox({ timeout: remaining() });
+            if (!box || box.width <= 0 || box.height <= 0) {
+              return { success: false, error: 'Target has no visible layout box' };
             }
-          } else if (x !== undefined && y !== undefined) {
-            await pageInfo.page.mouse.move(x, y);
-            this.currentMousePos = { x, y };
+            point = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
           } else {
-            return { success: false, error: 'pressDown requires either selector or x/y coordinates' };
+            if (x === undefined || y === undefined || !Number.isFinite(x) || !Number.isFinite(y)) {
+              return { success: false, error: `${action} requires both x and y coordinates` };
+            }
+            point = { x, y };
           }
-          await pageInfo.page.mouse.down({ button: 'left' });
-          return { success: true, message: 'Successfully pressed mouse down' };
-
-        case 'release':
-          await pageInfo.page.mouse.up({ button: 'left' });
-          return { success: true, message: 'Successfully released mouse button' };
-
-        case 'moveTo':
-          if (targetSelector) {
-            const targetElement = pageInfo.page.locator(targetSelector).first();
-            const targetCount = await targetElement.count();
-            if (targetCount === 0) {
-              return { success: false, error: `Target element matching selector "${targetSelector}" not found in DOM.` };
-            }
-            const targetBox = await targetElement.boundingBox();
-            if (targetBox) {
-              const targetX = targetBox.x + targetBox.width / 2;
-              const targetY = targetBox.y + targetBox.height / 2;
-              if (nonlinear) {
-                await this.moveWithNonlinearPath(pageInfo.page, targetX, targetY, steps);
-              } else {
-                await pageInfo.page.mouse.move(targetX, targetY, { steps });
-                this.currentMousePos = { x: targetX, y: targetY };
-              }
-            }
-          } else if (x !== undefined && y !== undefined) {
-            if (nonlinear) {
-              await this.moveWithNonlinearPath(pageInfo.page, x, y, steps);
-            } else {
-              await pageInfo.page.mouse.move(x, y, { steps });
-              this.currentMousePos = { x, y };
-            }
+          if (action === 'moveTo' && nonlinear) {
+            await this.moveWithNonlinearPath(page, point.x, point.y, steps);
           } else {
-            return { success: false, error: 'moveTo requires either x/y coordinates or targetSelector' };
+            await page.mouse.move(point.x, point.y, { steps: action === 'moveTo' ? steps : 1 });
+            this.mousePositions.set(page, point);
           }
-          return { success: true, message: 'Successfully moved mouse to target position' };
-
-        default:
-          return { success: false, error: `Unknown action: ${action}` };
+        } else if (action !== 'release') {
+          return { success: false, error: `${action} requires a selector or coordinates` };
+        }
+        if (action === 'pressDown') await page.mouse.down({ button: 'left' });
+        if (action === 'release') await page.mouse.up({ button: 'left' });
+      } else if (action !== 'waitFor') {
+        return { success: false, error: `Unknown action: ${action}` };
       }
 
-      return { success: true, message: `Successfully performed native '${action}' on ${selector}` };
+      const waitTarget = action === 'waitFor' ? selector : waitForSelector;
+      if (action === 'waitFor' && !waitTarget) return { success: false, error: 'waitFor requires a selector' };
+      if (waitTarget) {
+        try {
+          await locate(waitTarget).waitFor({ state: 'visible', timeout: remaining() });
+        } catch (err) {
+          return {
+            success: false,
+            actionPerformed: action !== 'waitFor',
+            error: `${action === 'waitFor' ? 'Wait failed' : 'Action sent, but the expected element did not become visible'}: ${err instanceof Error ? err.message : String(err)}`
+          };
+        }
+      }
+      return { success: true, message: `Completed ${action}` };
     } catch (err) {
       return { success: false, error: err instanceof Error ? err.message : String(err) };
     }
   }
 
   private async moveWithNonlinearPath(page: Page, targetX: number, targetY: number, steps: number): Promise<void> {
-    const startX = this.currentMousePos.x;
-    const startY = this.currentMousePos.y;
+    const { x: startX, y: startY } = this.mousePositions.get(page) ?? { x: 0, y: 0 };
     
     // Use deterministic random if configured, otherwise use true random
     const useDeterministic = this.config?.deterministicNonlinearPath === true;
@@ -1867,67 +1702,16 @@ export class PageManager {
       const y = baseY + offsetY;
       
       await page.mouse.move(x, y, { steps: 1 });
-      this.currentMousePos = { x, y };
+      this.mousePositions.set(page, { x, y });
       await new Promise(resolve => setTimeout(resolve, delay));
     }
     
-    this.currentMousePos = { x: targetX, y: targetY };
+    this.mousePositions.set(page, { x: targetX, y: targetY });
   }
 
-  private generatePreview(value: any, maxLength: number = 200): string {
-    if (value === null) return 'null';
-    if (value === undefined) return 'undefined';
-    
-    const type = typeof value;
-    switch (type) {
-      case 'symbol':
-        return `Symbol(${value.description || ''})`;
-      case 'string':
-        return value.length > maxLength ? `"${value.substring(0, maxLength)}..."` : `"${value}"`;
-      case 'number':
-      case 'boolean':
-        return value.toString();
-      case 'bigint':
-        return value.toString() + 'n';
-      case 'object':
-        if (Array.isArray(value)) {
-          return `Array(${value.length})[${value.slice(0, 3).map(item => this.generatePreview(item, 30)).join(', ')}${value.length > 3 ? '...' : ''}]`;
-        } else if (value.__type) {
-          // Handle special types with custom serialization
-          switch (value.__type) {
-            case 'Map':
-              const mapEntries = value.entries ? value.entries.map(([k, v]: [any, any]) => `${k} => ${this.generatePreview(v, 20)}`).join(', ') : '';
-              return `Map(${value.size}){${mapEntries}${value.entries && value.entries.length >= 10 ? '...' : ''}}`;
-            case 'Date':
-              return `Date ${value.isoString}`;
-            case 'Set':
-              const setEntries = value.entries ? value.entries.map((v: any) => this.generatePreview(v, 20)).join(', ') : '';
-              return `Set(${value.size})[${setEntries}${value.entries && value.entries.length >= 10 ? '...' : ''}]`;
-            case 'RegExp':
-              return `RegExp ${value.source} (${value.flags})`;
-            case 'Error':
-              return `${value.name}: ${value.message}`;
-            default:
-              return `[${value.__type}]`;
-          }
-        } else {
-          // 处理函数类型
-          if (value.__type === 'Function') {
-            return value.signature || 'function() { ... }';
-          }
-          // 处理DOM元素类型
-          if (value.__type === 'DOMElement') {
-            return `<${value.tagName.toLowerCase()}${value.id ? '#' + value.id : ''}${value.className ? '.' + value.className.split(' ').join('.') : ''}> (${value.childElementCount} children)`;
-          }
-          const keys = Object.keys(value).slice(0, 3);
-          const preview = keys.map(key => `${key}: ${this.generatePreview(value[key], 30)}`).join(', ');
-          return `{${preview}${keys.length < Object.keys(value).length ? '...' : ''}}`;
-        }
-      case 'function':
-        return value.toString().substring(0, maxLength);
-      default:
-        return String(value).substring(0, maxLength);
-    }
+  private generatePreview(value: unknown, maxLength = 200): string {
+    const text = JSON.stringify(value) ?? 'undefined';
+    return text.length > maxLength ? text.slice(0, maxLength) + '…' : text;
   }
 
   private async ensureEdgeContextAlive(): Promise<void> {
@@ -1962,7 +1746,7 @@ export class PageManager {
   private async ensureExecutionContextReady(page: Page): Promise<void> {
     try {
       // Wait for execution context to be ready
-      await page.waitForFunction(() => typeof window !== 'undefined' && typeof document !== 'undefined', { timeout: 10000 });
+      await page.waitForFunction(() => typeof window !== 'undefined' && typeof document !== 'undefined', undefined, { timeout: 10000 });
       
       // Additional check: ensure eval is available in execution context
       await page.evaluate(() => {
@@ -1997,12 +1781,6 @@ export class PageManager {
 
     if (this.edgeContext) {
       try {
-        const allPages = this.edgeContext.pages();
-        for (const page of allPages) {
-          try {
-            await page.close();
-          } catch (e) {}
-        }
         await this.edgeContext.close();
       } catch (e) {}
       this.edgeContext = null;
